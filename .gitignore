@@ -1,0 +1,38 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials*.json
+service-account*.json
+
+# Large media: keep originals outside git
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.wav
+*.aiff
+*.psd
+*.zip
+
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Verification screenshots (verifier agent)
+.proof/
