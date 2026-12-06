@@ -102,9 +102,12 @@ async function openPage(tab, url) {
   }
 }
 
-// Page backgrounds before a page paints (an empty tab), light and dark.
+// The app's background, light and dark. An empty tab shows it too; a tab with
+// a page keeps white under it, like a browser: a page that sets no background
+// of its own shows the view's color, and its black text needs white.
 const BACKGROUND = { light: '#ffffff', dark: '#18181b' };
 const background = () => BACKGROUND[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
+const tabBackground = (wc) => (wc.getURL() ? '#ffffff' : background());
 
 app.whenReady().then(async () => {
   const settings = new Settings(SETTINGS_FILE, { downloads: app.getPath('downloads'), envDir: process.env.DOWNLOADER_DIR });
@@ -212,7 +215,7 @@ app.whenReady().then(async () => {
   const applySettings = () => {
     nativeTheme.themeSource = settings.get().theme;
     win.setBackgroundColor(background());
-    for (const t of tabs) t.view.setBackgroundColor(background());
+    for (const t of tabs) t.view.setBackgroundColor(tabBackground(t.wc));
     core.startWaiting(); // more downloads may run at once now
     push();
   };
@@ -294,7 +297,8 @@ app.whenReady().then(async () => {
     });
     const wc = view.webContents;
     const tab = { id: nextTab++, view, wc, lastInput: 0 };
-    view.setBackgroundColor(background());
+    view.setBackgroundColor(tabBackground(wc));
+    wc.on('did-start-navigation', (e) => e.isMainFrame && view.setBackgroundColor('#ffffff')); // a page is coming
     view.setVisible(false);
     win.contentView.addChildView(view);
     view.setBounds(bounds());

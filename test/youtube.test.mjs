@@ -84,6 +84,14 @@ export async function run() {
         assert.ok(Math.abs(p.duration - DURATION) <= 0.5 && p.video?.height === height && p.audio && decodes(done.data.file) === 'no error')
       );
     }
+    // 2.20: the default quality from Settings reaches YouTube's player too: 480p takes 360p, the nearest lower one.
+    fs.writeFileSync(path.join(tmp, 'profile', 'settings.json'), JSON.stringify({ quality: '480p' }));
+    const listed = (await call('list_videos')).data.videos[0];
+    const d480 = await call('download_video', { video_id: v.id, wait_seconds: 120 });
+    const p480 = d480.data.state === 'done' ? probe(d480.data.file) : null;
+    check(`with 480p as the default quality in Settings, no quality given: default_quality ${listed?.default_quality}, saved ${p480?.video?.width}x${p480?.video?.height}`, () =>
+      assert.ok(listed?.default_quality === '360p' && p480?.video?.height === 360, JSON.stringify(d480.data))
+    );
     const during = gvRequests().slice(before);
     const notPlayer = during.filter((r) => r.method !== 'POST' || r.dest !== 'empty');
     check(`while downloading, every request to googlevideo.com came from the player (${during.length} POSTs by fetch, ${notPlayer.length} other)`, () => assert.ok(during.length >= 6 && !notPlayer.length, JSON.stringify(notPlayer)));

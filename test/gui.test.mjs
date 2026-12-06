@@ -117,15 +117,18 @@ export async function waitForPage(port, test, timeout = 20000) {
 // Starts the window app with the Chromium debugging port open, and connects
 // Playwright to it over CDP (Playwright's own Electron launcher hangs on this app).
 // switches: Chromium switches for the app (default: the ad hosts mapped to this machine).
-export async function launch(env, switches = [HOST_RULES]) {
+// log: keep what the app writes to stderr in app.log (a list of lines).
+export async function launch(env, switches = [HOST_RULES], { log = false } = {}) {
   const port = 9300 + Math.floor(Math.random() * 500);
   const debug = `--remote-debugging-port=${port}`;
   // The ad-network host names of the test pages resolve to this machine.
   const [command, args] = BUILT_APP ? [BUILT_APP, [debug, ...switches]] : [path.join(root, 'node_modules/.bin/electron'), [root, debug, ...switches]];
   const proc = spawn(command, args, {
     env: { ...process.env, ...env },
-    stdio: 'ignore',
+    stdio: ['ignore', 'ignore', log ? 'pipe' : 'ignore'],
   });
+  const lines = [];
+  if (log) proc.stderr.on('data', (d) => lines.push(...String(d).split('\n').filter(Boolean)));
   let browser;
   for (let i = 0; i < 50 && !browser; i++) {
     await new Promise((r) => setTimeout(r, 200));
@@ -140,7 +143,7 @@ export async function launch(env, switches = [HOST_RULES]) {
     }
     throw new Error('page not found');
   };
-  return { proc, browser, port, ui: await find((u) => u.startsWith('file:')) };
+  return { proc, browser, port, log: lines, ui: await find((u) => u.startsWith('file:')) };
 }
 
 export async function run() {

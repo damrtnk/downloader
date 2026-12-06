@@ -39,11 +39,13 @@ It refuses to start without Chromium's sandbox. Ubuntu 24.04 and later block tha
 
 ## Use it
 
-Paste a page address and press Enter, or type words to search DuckDuckGo. The videos the page plays show up on the right. Press Download. Files go to your Downloads folder.
+Paste a page address and press Enter, or type words to search DuckDuckGo. The videos the page plays show up on the right. Press Download. Files go to your Downloads folder, at 1080p or the next lower quality the video has.
 
 If nothing shows up, press play on the page. Some players load the video only then.
 
-Open more pages in tabs (Ctrl+T). Several downloads run at once and keep going when you close their tab. The star saves a page to the bar under the address.
+Open more pages in tabs (Ctrl+T). Up to 3 downloads run at once, the rest wait their turn, and they keep going when you close their tab. The star saves a page to the bar under the address.
+
+The gear at the bottom of the panel opens Settings: light or dark look (or the system's), the download folder, the default quality (Highest, 1080p, 720p or 480p; the next lower one when a video doesn't have it), how many downloads run at once, a notification when one is done, ad blocking for new sites, and whether to keep a download history. An agent uses the same settings: it saves to the same folder at the same quality.
 
 To log in somewhere, just log in on the page. The login is remembered, stored encrypted with your system's key store.
 
@@ -51,7 +53,7 @@ To log in somewhere, just log in on the page. The login is remembered, stored en
 
 On by default. It blocks ad scripts, ad pictures and ad videos, and hides the empty ad boxes. It is [Ghostery's ad blocker](https://github.com/ghostery/adblocker) with the lists uBlock Origin uses for ads: EasyList, Peter Lowe's list and uBlock Origin's own filters. The lists ship inside the app and update with each release; the app never downloads them.
 
-A site that won't play, or says to turn off your ad blocker: click the shield in the address bar. Ads are allowed on that site from then on, also after a restart, and the page reloads. Click it again to block them again. An agent does the same with `set_ad_blocking`.
+A site that won't play, or says to turn off your ad blocker: click the shield in the address bar. Ads are allowed on that site from then on, also after a restart, and the page reloads. Click it again to block them again. An agent does the same with `set_ad_blocking`. To start with ads allowed everywhere, turn off "Block ads on new sites" in Settings; the shield still blocks them on one site.
 
 ## Use it from an agent
 
