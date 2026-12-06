@@ -154,6 +154,8 @@ export async function run() {
   try {
     const page = app.ui;
     await page.waitForSelector('#url');
+    fs.mkdirSync(path.join(proof, '2.7'), { recursive: true });
+    await page.locator('#bar').screenshot({ path: path.join(proof, '2.7/empty-bar.png') });
     await page.fill('#url', site.url);
     await page.press('#url', 'Enter');
 
@@ -186,7 +188,6 @@ export async function run() {
     // DuckDuckGo and example.org are answered here by stand-in pages, so this
     // part needs no internet; test/search-real.mjs tries the real DuckDuckGo.
     const shots = path.join(proof, '2.7');
-    fs.mkdirSync(shots, { recursive: true });
     const local = new URL(site.url);
     const pageSes = await pageSession(app.port, site.url);
     const answered = [];
@@ -242,8 +243,8 @@ export async function run() {
       assert.ok(answered.length >= 2 && answered.every((u) => /^https:\/\/(duckduckgo\.com|example\.org)\//.test(u)))
     );
     pageSes.close();
-    check('screenshots saved: .proof/2.7/search-results.png, result-opened.png, address-example-org.png, address-localhost.png', () =>
-      assert.ok(['search-results', 'result-opened', 'address-example-org', 'address-localhost'].every((f) => fs.existsSync(path.join(shots, `${f}.png`))))
+    check('screenshots saved: .proof/2.7/empty-bar.png, search-results.png, result-opened.png, address-example-org.png, address-localhost.png', () =>
+      assert.ok(['empty-bar', 'search-results', 'result-opened', 'address-example-org', 'address-localhost'].every((f) => fs.existsSync(path.join(shots, `${f}.png`))))
     );
   } finally {
     await app.browser.close().catch(() => {});
