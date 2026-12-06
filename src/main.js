@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Core } from './core.js';
 import { addressOrSearch } from './address.js';
 import { Bookmarks, isWebUrl } from './bookmarks.js';
+import { AdBlock, siteOf } from './adblock.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MCP = process.argv.includes('--mcp');
@@ -115,6 +116,9 @@ app.whenReady().then(async () => {
 
   const ses = session.fromPartition('persist:browser');
   lockDown(ses);
+  // The ad blocker, on by default; the sites where it is off are in the profile folder.
+  const adblock = new AdBlock(path.join(app.getPath('userData'), 'adblock.json'));
+  adblock.attach(ses);
   // A hidden page on the same profile, for YouTube: its player plays the video
   // there (sound off) while the app keeps what it receives (youtube.js). The
   // person's own tab is left as it is.
@@ -170,6 +174,7 @@ app.whenReady().then(async () => {
       can_reload: isWebUrl(wc.getURL()) || wc.getURL().startsWith('file:'),
       bookmarks: bookmarks ? bookmarks.list : null,
       bookmarked: !!bookmarks?.has(wc.getURL()),
+      ad_blocking: { site: siteOf(wc.getURL()), on: adblock.isOn(wc.getURL()) },
       videos: core.listVideos(wc).map(publicVideo),
       downloads: core.listDownloads().map(publicDownload),
       tabs: MCP ? null : tabs.map(tabState),
@@ -343,6 +348,16 @@ app.whenReady().then(async () => {
       api.loginWindow.focus();
       return { opened: 'login window' };
     },
+    // The ad blocker for one site (default: the page that is open). The page
+    // reloads when it is on that site, so the change shows.
+    setAdBlocking(site, on) {
+      const url = current.wc.getURL();
+      const changed = adblock.set(site || url, on);
+      if (siteOf(url) === changed) current.wc.reload();
+      push();
+      return { site: changed, on: adblock.isOn(changed), off_sites: [...adblock.off].sort() };
+    },
+    adBlocking: () => ({ site: siteOf(current.wc.getURL()), on: adblock.isOn(current.wc.getURL()) }),
     isWindowOpen: () => !!api.loginWindow && !api.loginWindow.isDestroyed(),
     async closeWindow() {
       if (!api.isWindowOpen()) return false;
@@ -403,6 +418,12 @@ app.whenReady().then(async () => {
   ipcMain.handle('bookmark-open', (e, url) => {
     if (!fromUi(e) || !bookmarks?.has(url) || !isWebUrl(url)) return;
     return api.openPage(url).catch((err) => ({ error: err.message }));
+  });
+  // The shield turns the ad blocker off (or back on) for the site that is open, and reloads it.
+  ipcMain.handle('adblock-toggle', (e) => {
+    const url = current.wc.getURL();
+    if (!fromUi(e) || !siteOf(url)) return;
+    api.setAdBlocking(url, !adblock.isOn(url));
   });
   ipcMain.handle('bookmark-remove', (e, url) => {
     if (!fromUi(e) || !bookmarks) return;

@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('api', {
   toggleBookmark: () => ipcRenderer.invoke('bookmark-toggle'),
   openBookmark: (url) => ipcRenderer.invoke('bookmark-open', url),
   removeBookmark: (url) => ipcRenderer.invoke('bookmark-remove', url),
+  toggleAdBlocking: () => ipcRenderer.invoke('adblock-toggle'),
   newTab: () => ipcRenderer.invoke('newTab'),
   closeTab: (id) => (id == null ? ipcRenderer.invoke('closeTab') : ipcRenderer.invoke('tab-close', id)),
   selectTab: (id) => ipcRenderer.invoke('tab-select', id),

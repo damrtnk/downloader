@@ -24,6 +24,7 @@ export async function startMcp(api) {
         'If the page needs a login or a captcha, use show_window and let the user do it; the login is remembered. ' +
         'The list starts with the page\'s main video (main: true): the one playing with sound, else the biggest on screen or the longest; the rest are other clips and previews. Videos from ad networks are never listed. ' +
         'A stream quality labelled "audio only" has no picture. ' +
+        'Ads are blocked by default (open_page and list_videos say so in ad_blocking); if a page will not play or asks to turn off the ad blocker, call set_ad_blocking with on: false for its site, which reloads the page. ' +
         'DRM-protected and encrypted streams are refused on purpose. ' +
         'An entry of kind "pieces" is a file the page\'s player fetches by script, often in pieces (sometimes a video file and an audio file side by side); it downloads as one MP4. ' +
         'An entry of kind "youtube" is a YouTube video: downloading it plays it in a hidden page with YouTube\'s own player (sound off, sped up) and keeps what the player receives, so it takes a while (about 10 seconds per minute of video, sometimes more); by default at the quality the page\'s player plays. ' +
@@ -50,7 +51,7 @@ export async function startMcp(api) {
       }
       await sleep(wait_seconds * 1000);
       const s = api.state();
-      return json({ url: s.url, title: s.title, videos: s.videos });
+      return json({ url: s.url, title: s.title, ad_blocking: s.ad_blocking.on, videos: s.videos });
     }
   );
 
@@ -66,7 +67,28 @@ export async function startMcp(api) {
     async ({ wait_seconds }) => {
       await sleep(wait_seconds * 1000);
       const s = api.state();
-      return json({ url: s.url, title: s.title, videos: s.videos });
+      return json({ url: s.url, title: s.title, ad_blocking: s.ad_blocking.on, videos: s.videos });
+    }
+  );
+
+  server.registerTool(
+    'set_ad_blocking',
+    {
+      title: 'Turn the ad blocker on or off for a site',
+      description:
+        'The built-in ad blocker is on for every site by default. Turn it off for one site (e.g. when the page will not play, or says to turn off the ad blocker), or back on. ' +
+        'Remembered across restarts. When the open page is on that site, it reloads; then call list_videos after a few seconds.',
+      inputSchema: {
+        on: z.boolean().describe('true: block ads on the site; false: allow them'),
+        site: z.string().optional().describe('The site, as a host name or a page address, e.g. "example.com" (default: the open page\'s site)'),
+      },
+    },
+    async ({ on, site }) => {
+      try {
+        return json(api.setAdBlocking(site, on));
+      } catch (e) {
+        return fail(`Could not change the ad blocker: ${e.message} (open a page first, or name the site)`);
+      }
     }
   );
 

@@ -14,6 +14,7 @@ $('#back').addEventListener('click', () => window.api.back());
 $('#forward').addEventListener('click', () => window.api.forward());
 $('#reload').addEventListener('click', () => window.api.reload());
 $('#star').addEventListener('click', () => window.api.toggleBookmark());
+$('#shield').addEventListener('click', () => window.api.toggleAdBlocking());
 $('#marks').addEventListener('click', (e) => {
   const mark = e.target.closest('.mark');
   if (!mark) return;
@@ -80,6 +81,13 @@ function renderBar(s) {
   $('#back').disabled = !s.can_go_back;
   $('#forward').disabled = !s.can_go_forward;
   $('#reload').disabled = !s.can_reload;
+  // The shield: the ad blocker on (green, ticked) or off (red, struck through) for the site that is open.
+  const ab = s.ad_blocking;
+  $('#shield').disabled = !ab.site;
+  $('#shield').setAttribute('aria-pressed', String(ab.on));
+  const abLabel = !ab.site ? 'Ad blocker' : ab.on ? `Ads blocked on ${ab.site}: click to allow them on this site` : `Ads allowed on ${ab.site}: click to block them again`;
+  $('#shield').title = abLabel;
+  $('#shield').setAttribute('aria-label', abLabel);
   // The agent's window (--mcp) has no bookmarks.
   $('#star').hidden = !s.bookmarks;
   if (!s.bookmarks) return;

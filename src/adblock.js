@@ -1,0 +1,104 @@
+// The ad blocker: Ghostery's (@ghostery/adblocker-electron, MPL-2.0), on by
+// default, off per site.
+//
+// The filter lists come built into the app: adblock/engine.bin is the engine,
+// built from EasyList, Peter Lowe's list and uBlock Origin's filters by
+// `npm run lists` (build/adblock-lists.mjs). The app only reads that file and
+// never fetches a list.
+//
+// Electron allows one listener per webRequest event and session, and core.js
+// already listens to onBeforeSendHeaders, onSendHeaders and onResponseStarted.
+// So the blocker's own enableBlockingInSession() is not used: this file
+// listens to onBeforeRequest and onHeadersReceived (core.js uses neither) and
+// asks the blocker only for pages whose site has blocking on. A blocked request
+// never starts, so core.js never sees it; everything else reaches it as before.
+//
+// Ad boxes are hidden by the blocker's preload script, which runs in each page's
+// isolated world (pages cannot reach it) and asks the handlers below for the
+// page's hiding rules.
+//
+// A site is a page's host name without "www.". The sites with blocking off
+// are kept in adblock.json in the profile folder (the window's and the agent's
+// profiles each have their own).
+
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import { ipcMain, webContents } from 'electron';
+import { ElectronBlocker } from '@ghostery/adblocker-electron';
+
+const ENGINE = new URL('./adblock/engine.bin', import.meta.url);
+const PRELOAD = createRequire(import.meta.url).resolve('@ghostery/adblocker-electron-preload');
+
+// "https://www.example.com/x" or "example.com" -> "example.com"; null when there is no web site.
+export function siteOf(text) {
+  if (!text) return null;
+  let host;
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`);
+    if (!/^https?:$/.test(u.protocol)) return null;
+    host = u.hostname;
+  } catch {
+    return null;
+  }
+  return host.toLowerCase().replace(/^www\./, '') || null;
+}
+
+export class AdBlock {
+  constructor(settingsFile) {
+    this.file = settingsFile;
+    this.engine = ElectronBlocker.deserialize(fs.readFileSync(ENGINE));
+    this.off = new Set();
+    try {
+      for (const s of JSON.parse(fs.readFileSync(this.file, 'utf8')).off ?? []) if (siteOf(s)) this.off.add(siteOf(s));
+    } catch {
+      // No file yet: on everywhere.
+    }
+  }
+
+  // Is blocking on for the page at this URL? Pages with no web site (a file, a
+  // blank page) count as on.
+  isOn(url) {
+    const site = siteOf(url);
+    return !site || !this.off.has(site);
+  }
+
+  set(site, on) {
+    site = siteOf(site);
+    if (!site) throw new Error('not a web site');
+    if (on) this.off.delete(site);
+    else this.off.add(site);
+    fs.writeFileSync(this.file, JSON.stringify({ off: [...this.off].sort() }, null, 2));
+    return site;
+  }
+
+  // The top page of the tab or window a request comes from. Requests with no
+  // page (the app's own, through session.fetch; service workers) are left alone.
+  pageUrl(webContentsId) {
+    if (webContentsId == null) return null;
+    const wc = webContents.fromId(webContentsId);
+    return wc && !wc.isDestroyed() ? wc.getURL() : null;
+  }
+
+  attach(ses) {
+    const engine = this.engine;
+    ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (d, cb) => {
+      const page = this.pageUrl(d.webContentsId);
+      if (page === null || !this.isOn(page)) return cb({});
+      engine.onBeforeRequest(d, (r) => {
+        if (process.env.DOWNLOADER_DEBUG && (r.cancel || r.redirectURL)) console.error('[adblock]', r.cancel ? 'blocked' : 'replaced', d.resourceType, d.url.slice(0, 160));
+        cb(r);
+      });
+    });
+    // Filters may add a Content-Security-Policy to a page.
+    ses.webRequest.onHeadersReceived({ urls: ['<all_urls>'] }, (d, cb) => {
+      const page = d.resourceType === 'mainFrame' ? d.url : this.pageUrl(d.webContentsId);
+      if (page === null || !this.isOn(page)) return cb({});
+      engine.onHeadersReceived(d, cb);
+    });
+    // Hiding the ad boxes: only for this session's pages, and only where blocking is on.
+    const ours = (e) => e.sender.session === ses && this.isOn(e.sender.getURL());
+    ses.registerPreloadScript({ type: 'frame', filePath: PRELOAD });
+    ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (e, url, msg) => (ours(e) ? engine.onInjectCosmeticFilters(e, url, msg) : undefined));
+    ipcMain.handle('@ghostery/adblocker/is-mutation-observer-enabled', (e) => ours(e) && engine.config.enableMutationObserver);
+  }
+}

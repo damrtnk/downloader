@@ -37,6 +37,10 @@
 //   consent/           a consent dialog in a cross-site iframe (frame.html, served from the
 //                      other site) covers the player until "Reject all"; then Play starts it
 //   private/           a page whose video is served only after /login (cookie)
+//   adblock/           2.19: a news page served as NEWS_HOST (an ordinary site name: the
+//                      lists never hide boxes on 127.0.0.1 or localhost) with its own video,
+//                      an ad script and an ad picture from ad hosts and an ad box (#ad-box);
+//                      its title says what loaded and whether the box shows
 //   safety/            a page that asks for the camera, microphone, location and
 //                      notifications, checks for Node.js, and starts two downloads by itself
 // Every video is 6 seconds long.
@@ -64,12 +68,16 @@ const ENC = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '
 const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 
 // Bump when the site changes, so an old built copy is rebuilt.
-const VERSION = '2.15b';
+const VERSION = '2.19';
 
 // Ad-network host names the test pages use, all mapped to this machine by
 // Chromium's --host-resolver-rules, so no request leaves it.
-export const AD_HOSTS = ['s0.2mdn.net', 'ads.trafficjunky.net', 'hw-cdn2.adtng.com', 'syndication.exoclick.com', 'ads.juicyads.com'];
-export const HOST_RULES = `--host-resolver-rules=${AD_HOSTS.map((h) => `MAP ${h} 127.0.0.1`).join(',')}`;
+export const AD_HOSTS = ['s0.2mdn.net', 'ads.trafficjunky.net', 'hw-cdn2.adtng.com', 'syndication.exoclick.com', 'ads.juicyads.com', 'pagead2.googlesyndication.com', 'ad.doubleclick.net'];
+// 2.19: the ad stand-in page's own site name, mapped to this machine too.
+export const NEWS_HOST = 'news.example.net';
+export const HOST_RULES = `--host-resolver-rules=${[...AD_HOSTS, NEWS_HOST].map((h) => `MAP ${h} 127.0.0.1`).join(',')}`;
+// The app's requests to the ad hosts that reached a test server (by the Host header).
+export const adHits = (site) => site.hits.filter((h) => AD_HOSTS.includes(h.host.split(':')[0]));
 
 export function build(dir) {
   const ready = path.join(dir, 'ready');
@@ -126,6 +134,7 @@ export function build(dir) {
   buildVimeo(dir);
   buildPieces(dir);
   buildOffers(dir);
+  buildAdblock(dir);
   buildConsent(dir);
   buildEmbedded(dir);
 
@@ -563,6 +572,40 @@ function buildEmbedded(dir) {
   );
 }
 
+// 2.19: a page with ads, for the ad blocker. Its script checks every half
+// second what loaded and puts it in the title, e.g. "Ads: blocked, box: hidden".
+function buildAdblock(dir) {
+  fs.mkdirSync(path.join(dir, 'adblock'), { recursive: true });
+  fs.copyFileSync(path.join(dir, 'sample.mp4'), path.join(dir, 'adblock/news.mp4'));
+  // The "ad network's" script: it fills the ad box.
+  fs.writeFileSync(path.join(dir, 'adblock/ads.js'), "window.adLoaded = true; document.getElementById('ad-box').textContent = 'AD (loaded from the ad network)';\n");
+  // A 1x1 picture, as an ad pixel.
+  fs.writeFileSync(path.join(dir, 'adblock/pixel.gif'), Buffer.from('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64'));
+  fs.writeFileSync(
+    path.join(dir, 'adblock/index.html'),
+    `<!DOCTYPE html><html><head><title>News with ads</title></head><body style="font-family:sans-serif;margin:8px">
+<h1 style="margin:0 0 8px">News with ads</h1>
+<div style="display:flex;gap:8px;align-items:flex-start">
+  <video id="main" src="news.mp4" width="480" autoplay muted controls></video>
+  <div id="ad-box" style="width:300px;height:250px;background:#ff8800;color:#fff;font:bold 20px sans-serif;display:grid;place-items:center">AD</div>
+</div>
+<script>
+  const port = location.port;
+  const s = document.createElement('script');
+  s.src = 'http://pagead2.googlesyndication.com:' + port + '/adblock/ads.js';
+  document.head.append(s);
+  const img = new Image();
+  img.onload = () => (window.pixelLoaded = true);
+  img.src = 'http://ad.doubleclick.net:' + port + '/adblock/pixel.gif';
+  setInterval(() => {
+    const box = getComputedStyle(document.getElementById('ad-box')).display === 'none' ? 'hidden' : 'shown';
+    document.title = 'Ads: ' + (window.adLoaded && window.pixelLoaded ? 'loaded' : window.adLoaded || window.pixelLoaded ? 'partly' : 'blocked') + ', box: ' + box;
+  }, 500);
+</script>
+</body></html>`
+  );
+}
+
 // The CloudFront-style query the signed/ stand-in needs on every request.
 export const SIGNED_QUERY = 'Policy=eyJTdGF0ZW1lbnQiOltdfQ__&Signature=test-signature~ok&Key-Pair-Id=KTEST';
 
@@ -574,6 +617,8 @@ const TYPES = {
   '.mpd': 'application/dash+xml',
   '.m4s': 'video/iso.segment',
   '.json': 'application/json',
+  '.js': 'text/javascript',
+  '.gif': 'image/gif',
 };
 
 // A tiny static server with Range support (video elements need it).
@@ -584,8 +629,11 @@ const TYPES = {
 // 320 KB/s per connection, a number is the rate in bytes per second per connection.
 export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = false } = {}) {
   const loginCookie = `login-${crypto.randomBytes(12).toString('hex')}`;
+  const hits = []; // every request: the Host header and the path
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
+    hits.push({ host: req.headers.host || '', path: url.pathname });
+    if (hits.length > 20000) hits.shift();
     // A pretend login: visiting /login sets a cookie that lasts an hour.
     if (url.pathname === '/login') {
       res.writeHead(200, { 'Set-Cookie': `member=${loginCookie}; Max-Age=3600; Path=/; HttpOnly`, 'Content-Type': 'text/html' });
@@ -664,5 +712,5 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = f
       }
     }
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://${host}:${server.address().port}/`, loginCookie, close: () => server.close() })));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://${host}:${server.address().port}/`, loginCookie, hits, close: () => server.close() })));
 }

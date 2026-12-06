@@ -31,6 +31,15 @@
     #bar #url { margin-left: 2px; }
     #bar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     #star[aria-pressed="true"] svg { fill: currentColor; }
+    #bar #shield[aria-pressed="true"] { color: #0a7a2f; }
+    #shield[aria-pressed="true"] svg path.shape { fill: #0a7a2f; }
+    #shield[aria-pressed="true"] svg path.tick { stroke: #fff; }
+    #bar #shield[aria-pressed="false"] { color: #a40000; }
+    #bar #shield:disabled { color: #bbb; }
+    #shield:disabled svg path.shape { fill: none; }
+    #shield:disabled svg path.tick { stroke: currentColor; }
+    #shield svg path.slash, #shield svg path.tick { display: none; }
+    #shield[aria-pressed="true"] svg path.tick, #shield[aria-pressed="false"] svg path.slash { display: inline; }
     #marks { display: none; position: absolute; top: calc(48px + var(--tabs)); left: 0; right: 0; height: 28px; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid #ddd; background: #f6f6f6; overflow: hidden; }
     body.marks-on #marks { display: flex; }
     body.marks-on #panel { top: calc(76px + var(--tabs)); }
@@ -66,6 +75,7 @@
     <button type="button" class="icon" id="forward" title="Forward (Alt+Right)" aria-label="Forward" disabled><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
     <button type="button" class="icon" id="reload" title="Reload (F5)" aria-label="Reload" disabled><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.5"/><path d="M20 3.5v5h-5"/></svg></button>
     <input id="url" placeholder="Search or enter address" autocomplete="off" spellcheck="false">
+    <button type="button" class="icon" id="shield" title="Ad blocker" aria-label="Ad blocker" aria-pressed="true" disabled><svg viewBox="0 0 24 24"><path class="shape" d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path class="tick" d="M8.5 12l2.5 2.5 4.5-5"/><path class="slash" d="M4 4l16 16"/></svg></button>
     <button type="button" class="icon" id="star" title="Save this page" aria-label="Save this page" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/></svg></button>
     <button type="submit">Open</button>
   </form>

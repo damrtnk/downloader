@@ -47,6 +47,12 @@ Open more pages in tabs (Ctrl+T). Several downloads run at once and keep going w
 
 To log in somewhere, just log in on the page. The login is remembered, stored encrypted with your system's key store.
 
+## Ad blocker
+
+On by default. It blocks ad scripts, ad pictures and ad videos, and hides the empty ad boxes. It is [Ghostery's ad blocker](https://github.com/ghostery/adblocker) with the lists uBlock Origin uses for ads: EasyList, Peter Lowe's list and uBlock Origin's own filters. The lists ship inside the app and update with each release; the app never downloads them.
+
+A site that won't play, or says to turn off your ad blocker: click the shield in the address bar. Ads are allowed on that site from then on, also after a restart, and the page reloads. Click it again to block them again. An agent does the same with `set_ad_blocking`.
+
 ## Use it from an agent
 
 The app is also an MCP server. Your agent opens a page, sees the videos, and downloads the one you want. The window stays hidden.
@@ -81,6 +87,7 @@ Tools:
 - `download_status`: follow a download
 - `screenshot`, `click`: see the page, press play, close a cookie banner
 - `show_window`, `window_status`: a visible window for what only you can do, like a login or a captcha. The login is kept.
+- `set_ad_blocking`: turn the ad blocker off for a site that won't play with it, or back on
 
 Then ask, for example: "Download the video on https://example.com/watch/123".
 
@@ -115,6 +122,6 @@ Questions, bugs or a takedown request: [d@damrtnk.com](mailto:d@damrtnk.com).
 
 ## License
 
-MIT. The bundled ffmpeg is GPL; its license ships next to it inside the app.
+MIT. The bundled ffmpeg is GPL; its license ships next to it inside the app. The ad blocker ([@ghostery/adblocker-electron](https://github.com/ghostery/adblocker)) is MPL-2.0. Its filter lists keep their own licenses: EasyList (GPLv3 or CC BY-SA 3.0), uBlock Origin's filters (GPLv3), Peter Lowe's list (its terms at pgl.yoyo.org).
 
 Site: [downloader.damrtnk.com](https://downloader.damrtnk.com). Made by [damrtnk](https://damrtnk.com).
