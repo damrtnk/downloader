@@ -1,4 +1,4 @@
-/* Variant "mark": the app icon at the size of the screen. Half of it is the
+/* The landing page (look "mark", picked 2026-12-06): the app icon at the size of the screen. Half of it is the
    brand purple with the white arrow; the other half says what it is and
    where to get it. */
 
@@ -51,10 +51,10 @@ body {
 
 main {
   align-self: center;
-  padding: 0 8vw 0 6vw;
-  max-width: 34em;
+  padding: 0 6vw;
+  max-width: 20em;
 }
-h1, p { font-size: 1em; font-weight: 400; margin: 0 0 0.8em; }
+h1, p { font-size: 1em; font-weight: 400; margin: 0 0 0.8em; text-wrap: pretty; }
 b { font-weight: 700; }
 a { color: var(--fg-link); text-underline-offset: 0.18em; }
 .go::after { content: " →"; }

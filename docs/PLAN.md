@@ -3,7 +3,7 @@
 ## Now
 
 - Working on: Milestone 2
-- Stopped at: 2.2, five looks built (`site/public/looks/`, screenshots in `.proof/2.2/`), waiting for my pick, 2026-12-06
+- Stopped at: 2.2, look "mark" picked and refined as `site/public/index.html`, 2026-12-06 (not ticked yet)
 - Next: 2.2 the landing page (stops for my pick of the look), then 2.3–2.5 (stops before going public, the first release and at YOUR STEP)
 
 ## Format

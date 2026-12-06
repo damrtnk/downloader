@@ -203,11 +203,10 @@ const varsIn = (value) => [...value.matchAll(/var\(\s*--([\w-]+)/g)].map((m) => 
 // ---------- the pages ----------
 
 const pages = files.filter((f) => f.endsWith('.html'));
-const looksPhase = files.some((f) => f.startsWith('looks/'));
-// While the looks are being picked, public/index.html only lists them.
-const landing = pages.filter((p) => !(looksPhase && p === 'index.html'));
-if (!landing.length) fail('public/', 'no landing page found');
-if (!looksPhase && !pages.includes('index.html')) fail('public/', 'no index.html');
+// The site is one landing page, public/index.html; any other page is checked
+// the same way.
+const landing = pages;
+if (!pages.includes('index.html')) fail('public/', 'no index.html');
 
 const isExternal = (url) => /^\s*([a-z][a-z0-9+.-]*:|\/\/)/i.test(url) && !/^\s*data:/i.test(url);
 const LOAD_RELS = /\b(stylesheet|icon|apple-touch-icon|mask-icon|preload|modulepreload|prefetch|prerender|preconnect|dns-prefetch|manifest)\b/i;
