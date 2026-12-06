@@ -20,6 +20,7 @@ export async function startMcp(api) {
         '(call list_videos again after a few seconds if the player loads late) → download_video(id) → download_status(id, wait_seconds). ' +
         'Videos are found by watching what the page loads, so a video only shows up once the page starts loading it. ' +
         'If nothing shows up, take a screenshot: the page may need a click on a play button or a cookie banner (use click). ' +
+        'If the page needs a login or a captcha, use show_window and let the user do it; the login is remembered. ' +
         'DRM-protected and encrypted streams are refused on purpose.',
     }
   );
@@ -164,6 +165,39 @@ export async function startMcp(api) {
       await sleep(wait_seconds * 1000);
       const s = api.state();
       return json({ url: s.url, title: s.title, videos: s.videos });
+    }
+  );
+
+  server.registerTool(
+    'show_window',
+    {
+      title: 'Show a browser window to the user',
+      description:
+        'Open a visible browser window on the same browser profile, for things only the user can do: log in, solve a captcha, accept terms. ' +
+        'Tell the user what to do and to close the window when done. The login is kept (also after a restart), like in a normal browser. ' +
+        'When the window closes, the current page reloads with the login. Returns right away.',
+      inputSchema: {
+        url: z.string().optional().describe('Page to open in the window, e.g. the site\'s login page (default: the current page)'),
+      },
+    },
+    async ({ url }) => json({ ...api.showWindow(url), hint: 'Ask the user to finish in the window and close it, then continue (window_status tells if it is still open).' })
+  );
+
+  server.registerTool(
+    'window_status',
+    {
+      title: 'Is the window still open?',
+      description: 'Whether the window from show_window is still open. With wait_seconds, waits up to that long for the user to close it.',
+      inputSchema: {
+        wait_seconds: z.number().min(0).max(600).default(0).describe('Wait up to this long for the window to close (default 0)'),
+        close: z.boolean().default(false).describe('Close the window now instead (the login made so far is kept)'),
+      },
+    },
+    async ({ wait_seconds, close }) => {
+      if (close) await api.closeWindow();
+      const until = Date.now() + wait_seconds * 1000;
+      while (api.isWindowOpen() && Date.now() < until) await sleep(500);
+      return json({ open: api.isWindowOpen() });
     }
   );
 

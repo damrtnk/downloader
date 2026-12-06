@@ -115,7 +115,11 @@ export async function run() {
     check('screenshots saved: .proof/gui-found.png, .proof/gui-downloaded.png', () => assert.ok(fs.existsSync(path.join(proof, 'gui-downloaded.png'))));
   } finally {
     await app.browser.close().catch(() => {});
-    app.proc.kill();
+    await new Promise((r) => {
+      if (app.proc.exitCode !== null) return r();
+      app.proc.once('exit', r);
+      app.proc.kill();
+    });
     site.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }

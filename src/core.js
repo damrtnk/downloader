@@ -340,8 +340,18 @@ export class Core extends EventEmitter {
   onWillDownload(item) {
     const dl = this.pendingFiles.get(item.getURL());
     if (!dl) {
-      // A download the page itself started: save it to the download folder.
-      item.setSavePath(uniquePath(this.downloadDir, sanitize(path.parse(item.getFilename()).name), path.extname(item.getFilename())));
+      // A download the page started by itself is never saved silently. A video
+      // is listed like any found video, to download with a click or a tool call.
+      const url = item.getURL();
+      const mime = item.getMimeType() || '';
+      item.cancel();
+      const isVideo = /^(video|audio)\//.test(mime) || PLAIN_EXT.test(new URL(url).pathname);
+      if (isVideo && !this.seen.has(url)) {
+        this.seen.add(url);
+        this.addVideo({ kind: 'file', url, mime: mime || null, size: item.getTotalBytes() || null, referer: this.wc.getURL(), canDownload: true, offeredByPage: true });
+      } else if (!isVideo) {
+        console.error('[safety] blocked a download the page started by itself:', url);
+      }
       return;
     }
     this.pendingFiles.delete(item.getURL());

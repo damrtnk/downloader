@@ -7,6 +7,9 @@
 //   dashnum/manifest.mpd     DASH, SegmentTemplate with $Number$ and a fixed duration
 //   dashsingle/manifest.mpd  DASH, one file per track, fetched by byte ranges
 //   dashdrm/manifest.mpd     DASH marked as Widevine DRM (must be refused)
+//   private/           a page whose video is served only after /login (cookie)
+//   safety/            a page that asks for the camera, microphone, location and
+//                      notifications, checks for Node.js, and starts two downloads by itself
 // Every video is 6 seconds long.
 
 import { execFileSync } from 'node:child_process';
@@ -29,7 +32,7 @@ const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 export function build(dir) {
   if (fs.existsSync(path.join(dir, 'ready'))) return;
   fs.rmSync(dir, { recursive: true, force: true });
-  for (const d of ['hls', 'alt', 'drm', 'dash', 'dashnum', 'dashsingle', 'dashdrm']) fs.mkdirSync(path.join(dir, d), { recursive: true });
+  for (const d of ['hls', 'alt', 'drm', 'dash', 'dashnum', 'dashsingle', 'dashdrm', 'private', 'safety']) fs.mkdirSync(path.join(dir, d), { recursive: true });
 
   ff([...SRC_V('640x360'), ...SRC_A, ...ENC, '-movflags', '+faststart', path.join(dir, 'sample.mp4')]);
 
@@ -77,6 +80,36 @@ export function build(dir) {
       .replace(/(<AdaptationSet[^>]*>)/, '$1\n<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>')
   );
 
+  // Behind a login
+  fs.copyFileSync(path.join(dir, 'sample.mp4'), path.join(dir, 'private/secret.mp4'));
+  fs.writeFileSync(
+    path.join(dir, 'private/index.html'),
+    `<!DOCTYPE html><html><head><title>Members only</title></head><body style="font-family:sans-serif">
+<h1>Members only</h1><video src="secret.mp4" width="480" muted autoplay controls></video></body></html>`
+  );
+
+  // Safety
+  fs.copyFileSync(path.join(dir, 'sample.mp4'), path.join(dir, 'safety/movie.mp4'));
+  fs.writeFileSync(path.join(dir, 'safety/tool.zip'), 'PK not really a zip');
+  fs.writeFileSync(
+    path.join(dir, 'safety/index.html'),
+    `<!DOCTYPE html><html><head><title>pending</title></head><body><h1>Safety</h1><script>
+(async () => {
+  const r = { node: typeof require + '/' + typeof process };
+  for (const name of ['camera', 'microphone', 'geolocation', 'notifications']) {
+    try { r[name] = (await navigator.permissions.query({ name })).state; } catch (e) { r[name] = 'error ' + e.name; }
+  }
+  try { await navigator.mediaDevices.getUserMedia({ video: true, audio: true }); r.getUserMedia = 'granted'; } catch (e) { r.getUserMedia = e.name; }
+  r.requestNotifications = await Notification.requestPermission();
+  r.getPosition = await new Promise((res) => navigator.geolocation.getCurrentPosition(() => res('granted'), (e) => res('error ' + e.code), { timeout: 3000 }));
+  for (const f of ['movie.mp4', 'tool.zip']) {
+    const a = document.createElement('a'); a.href = f; a.download = f; document.body.append(a); a.click();
+  }
+  document.title = JSON.stringify(r);
+})();
+</script></body></html>`
+  );
+
   fs.writeFileSync(
     path.join(dir, 'index.html'),
     `<!DOCTYPE html><html><head><title>Test videos</title></head><body style="font-family:sans-serif">
@@ -107,6 +140,17 @@ const TYPES = {
 // requireReferer: like a CDN that only serves its own customers' pages.
 export function serve(dir, { host = '127.0.0.1', requireReferer = null } = {}) {
   const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    // A pretend login: visiting /login sets a cookie that lasts an hour.
+    if (url.pathname === '/login') {
+      res.writeHead(200, { 'Set-Cookie': 'member=yes; Max-Age=3600; Path=/; HttpOnly', 'Content-Type': 'text/html' });
+      res.end('<!DOCTYPE html><title>Logged in</title><h1>You are logged in.</h1><p>Close this window.</p>');
+      return;
+    }
+    if (url.pathname.startsWith('/private/') && !/(^|;\s*)member=yes/.test(req.headers.cookie || '')) {
+      res.writeHead(403, { 'Content-Type': 'text/html' }).end('<!DOCTYPE html><title>Members only</title><h1>Log in first.</h1>');
+      return;
+    }
     if (requireReferer) {
       res.setHeader('Access-Control-Allow-Origin', '*');
       if (!(req.headers.referer || '').startsWith(requireReferer)) {

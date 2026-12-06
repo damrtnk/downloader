@@ -18,6 +18,17 @@ const PANEL = 360;
 if (MCP) app.setPath('userData', path.join(app.getPath('appData'), 'downloader-agent'));
 if (process.env.DOWNLOADER_PROFILE) app.setPath('userData', process.env.DOWNLOADER_PROFILE);
 
+// Every page runs in Chromium's sandbox, with no access to Node.js or the computer.
+app.enableSandbox();
+
+// Like a normal browser that says no: pages get only these permissions.
+const ALLOWED_PERMISSIONS = new Set(['fullscreen', 'clipboard-sanitized-write']);
+function lockDown(ses) {
+  ses.setPermissionRequestHandler((_wc, permission, cb) => cb(ALLOWED_PERMISSIONS.has(permission)));
+  ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
+  ses.setDevicePermissionHandler(() => false); // USB, HID, serial
+}
+
 // Keep stdout clean for the MCP protocol: logs go to stderr.
 if (MCP) console.log = (...a) => console.error(...a);
 
@@ -58,14 +69,22 @@ app.whenReady().then(async () => {
     height: 800,
     show: SHOW,
     title: 'Downloader',
-    webPreferences: { preload: path.join(here, 'preload.cjs') },
+    webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   win.removeMenu();
+  // The app's own UI never leaves its local page (it has the app's controls).
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  lockDown(session.defaultSession);
 
   const ses = session.fromPartition('persist:browser');
+  lockDown(ses);
   const view = new WebContentsView({
     webPreferences: {
       session: ses,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
       backgroundThrottling: false,
       autoplayPolicy: 'no-user-gesture-required',
       // A hidden window stops painting, so the agent's browser renders offscreen.
@@ -130,6 +149,45 @@ app.whenReady().then(async () => {
         if (!/ERR_ABORTED/.test(e.message)) throw e;
       }
     },
+    // A normal, visible browser window on the same profile, so the user can log
+    // in by hand; the login (cookies) is then used by the agent's browser.
+    loginWindow: null,
+    showWindow(url) {
+      if (SHOW) {
+        win.show();
+        win.focus();
+        if (url) api.openPage(url).catch(() => {});
+        return { opened: 'main window' };
+      }
+      if (!api.loginWindow || api.loginWindow.isDestroyed()) {
+        api.loginWindow = new BrowserWindow({
+          width: 1100,
+          height: 800,
+          title: 'Downloader: log in, then close this window',
+          webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false },
+        });
+        api.loginWindow.removeMenu();
+        api.loginWindow.on('page-title-updated', (e) => e.preventDefault());
+        api.loginWindow.on('closed', async () => {
+          api.loginWindow = null;
+          await ses.cookies.flushStore();
+          // Reload the agent's page so it sees the new login.
+          if (view.webContents.getURL().startsWith('http')) view.webContents.reload();
+        });
+      }
+      api.loginWindow.loadURL(normalizeUrl(url || view.webContents.getURL() || 'about:blank')).catch(() => {});
+      api.loginWindow.show();
+      api.loginWindow.focus();
+      return { opened: 'login window' };
+    },
+    isWindowOpen: () => !!api.loginWindow && !api.loginWindow.isDestroyed(),
+    async closeWindow() {
+      if (!api.isWindowOpen()) return false;
+      const closed = new Promise((r) => api.loginWindow.once('closed', r));
+      api.loginWindow.close();
+      await closed;
+      return true;
+    },
     state,
     offscreen: !SHOW,
     lastFrame: () => lastFrame,
@@ -137,15 +195,18 @@ app.whenReady().then(async () => {
     publicDownload,
   };
 
-  ipcMain.handle('navigate', (_e, url) => api.openPage(url).catch((e) => ({ error: e.message })));
-  ipcMain.handle('download', (_e, id, quality) => {
+  // Only the app's own UI may use its controls.
+  const fromUi = (e) => e.sender === win.webContents && e.senderFrame?.url.startsWith('file:');
+  ipcMain.handle('navigate', (e, url) => (fromUi(e) ? api.openPage(url).catch((err) => ({ error: err.message })) : null));
+  ipcMain.handle('download', (e, id, quality) => {
+    if (!fromUi(e)) return null;
     try {
       return publicDownload(core.download(id, { quality }));
     } catch (e) {
       return { error: e.message };
     }
   });
-  ipcMain.handle('state', () => state());
+  ipcMain.handle('state', (e) => (fromUi(e) ? state() : null));
 
   await win.loadFile(path.join(here, 'ui', 'index.html'));
   push();
@@ -154,3 +215,14 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => app.quit());
+// Write the cookies (logins) to disk before quitting.
+let flushed = false;
+app.on('before-quit', (e) => {
+  if (flushed) return;
+  e.preventDefault();
+  flushed = true;
+  session
+    .fromPartition('persist:browser')
+    .cookies.flushStore()
+    .finally(() => app.quit());
+});

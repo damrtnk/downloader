@@ -40,7 +40,7 @@ export async function connect(extraEnv = {}) {
     const first = r.content[0];
     return { isError: !!r.isError, data: first.type === 'text' ? tryJson(first.text) : first, raw: r };
   };
-  return { client, call, downloads, tmp };
+  return { client, call, downloads, tmp, transport };
 }
 
 const tryJson = (t) => {
@@ -68,7 +68,7 @@ export async function run() {
   try {
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
     check(`MCP lists the tools: ${tools.join(', ')}`, () =>
-      assert.deepEqual(tools, ['click', 'download_status', 'download_video', 'list_videos', 'open_page', 'screenshot'])
+      assert.deepEqual(tools, ['click', 'download_status', 'download_video', 'list_videos', 'open_page', 'screenshot', 'show_window', 'window_status'])
     );
 
     const opened = await call('open_page', { url: `${site.url}?alt=${encodeURIComponent(cdn.url + 'alt/master.m3u8')}`, wait_seconds: 3 });
