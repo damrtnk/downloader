@@ -418,7 +418,7 @@ Before the reload after asking for a quality, 1080p failed in 2 of 4 runs (stuck
 - Dark mode: `nativeTheme.themeSource` from the setting; the UI's colors are CSS variables switched by `prefers-color-scheme`, so System follows the desktop live. Pages get the same `prefers-color-scheme`. Trap: a WebContentsView's background color shows through pages that set no background, so a dark view color made plain pages black text on dark gray. A view is the theme's color only while its tab is empty and turns white when a page starts loading, like a browser's canvas.
 - Test trap: Playwright, once connected over CDP, forces a light `prefers-color-scheme` on the pages it attaches to, also on the page view it doesn't list, and its screenshots re-apply it. `ui.emulateMedia({ colorScheme: null })` fixes the app's own page; for the page view the test disconnects Playwright, asks over raw CDP, and reconnects (without Playwright the page view reports dark, checked by hand).
 - Room for 2.21: the panel is now a column, `#panel-body` (scrolls; `#videos` and `#settings` views) over `#panel-foot` (44 px bottom bar, gear on the left, a spacer for more icon buttons on the right).
-- Tests: `test/settings.test.mjs` (17 checks), plus a YouTube stand-in check (480p in Settings, no quality asked: 360p). `npm test`: 219 checks (201 before).
+- Tests: `test/settings.test.mjs` (17 checks), plus a YouTube stand-in check (480p in Settings, no quality asked: 360p). `npm test`: 219 checks (201 before); `npm run test:dist`: 221. Sizes unchanged: AppImage 145.4 MB, .deb 123.6 MB.
 
 ## Ideas
 
