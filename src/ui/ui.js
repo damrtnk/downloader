@@ -102,7 +102,7 @@ function renderBar(s) {
 }
 
 function describe(v) {
-  const parts = [v.kind === 'hls' ? 'Stream (HLS)' : v.kind === 'dash' ? 'Stream (DASH)' : 'File'];
+  const parts = [{ hls: 'Stream (HLS)', dash: 'Stream (DASH)', vimeo: 'Stream (Vimeo)' }[v.kind] || 'File'];
   if (v.qualities && v.qualities.length > 1) parts.push(`${v.qualities.length} qualities`);
   if (v.quality) parts.push(v.quality);
   if (v.duration_s) parts.push(`${Math.round(v.duration_s)} s`);
@@ -153,6 +153,8 @@ function render(s) {
   document.querySelectorAll('select[data-q]').forEach((el) => (chosen[el.dataset.q] = el.value));
   const changed = setHtml($('#list'), s.videos
     .map((v) => {
+      // Parts are playing that no known format explains: one line, nothing to download.
+      if (v.kind === 'unsupported') return `<p class="unsupported" data-testid="unsupported">${esc(v.reason)}</p>`;
       const dlHtml = s.downloads.filter((d) => d.video_id === v.id).map(dlLine).join('');
       return `<div class="item" data-testid="video-${esc(v.id)}">
         <strong>${esc(v.page_title || 'Video')}</strong>

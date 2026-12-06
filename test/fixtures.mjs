@@ -7,6 +7,10 @@
 //   dashnum/manifest.mpd     DASH, SegmentTemplate with $Number$ and a fixed duration
 //   dashsingle/manifest.mpd  DASH, one file per track, fetched by byte ranges
 //   dashdrm/manifest.mpd     DASH marked as Widevine DRM (must be refused)
+//   vimeo/             a page that plays Vimeo's own JSON manifest (playlist.json,
+//                      the real format's fields): 720p + 360p, separate audio
+//   vimeodrm/          the same JSON with a DRM box in its init segment (must be refused)
+//   unknown/           a page that fetches video parts with no manifest the app knows
 //   private/           a page whose video is served only after /login (cookie)
 //   safety/            a page that asks for the camera, microphone, location and
 //                      notifications, checks for Node.js, and starts two downloads by itself
@@ -34,8 +38,12 @@ const SRC_A = ['-f', 'lavfi', '-i', `sine=frequency=440:duration=${DURATION}`];
 const ENC = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '50', '-c:a', 'aac', '-b:a', '96k'];
 const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 
+// Bump when the site changes, so an old built copy is rebuilt.
+const VERSION = '2.11';
+
 export function build(dir) {
-  if (fs.existsSync(path.join(dir, 'ready'))) return;
+  const ready = path.join(dir, 'ready');
+  if (fs.existsSync(ready) && fs.readFileSync(ready, 'utf8') === VERSION) return;
   fs.rmSync(dir, { recursive: true, force: true });
   for (const d of ['hls', 'alt', 'drm', 'dash', 'dashnum', 'dashsingle', 'dashdrm', 'private', 'safety']) fs.mkdirSync(path.join(dir, d), { recursive: true });
 
@@ -85,6 +93,8 @@ export function build(dir) {
       .replace(/(<AdaptationSet[^>]*>)/, '$1\n<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>')
   );
 
+  buildVimeo(dir);
+
   // Behind a login
   fs.copyFileSync(path.join(dir, 'sample.mp4'), path.join(dir, 'private/secret.mp4'));
   fs.writeFileSync(
@@ -129,7 +139,103 @@ export function build(dir) {
 </script>
 </body></html>`
   );
-  fs.writeFileSync(path.join(dir, 'ready'), '');
+  fs.writeFileSync(ready, VERSION);
+}
+
+// Vimeo's JSON manifest, laid out like the real one (2026-12-06): the playlist
+// sits deep under v2/playlist/..., its base_url climbs back up to remux/avf/,
+// each track has its own base_url, an init segment in base64, and segments
+// addressed as segment.m4s?...&sid=<n>&st=<video|audio> (the server maps that
+// to <st>-<n>.m4s).
+const CLIP = 'd62ae05f-0000-4000-8000-000000000001';
+export const VIMEO_PLAYLIST = `vimeo/${CLIP}/psid=0a1b2c/v2/playlist/av/primary/prot/cHI9NTQw/playlist.json?omit=av1-hevc&pathsig=8c953e4f~test&pr=540&r=dXM%3D`;
+
+function buildVimeo(dir) {
+  const src = path.join(dir, 'vimeo-src');
+  fs.mkdirSync(src, { recursive: true });
+  ff([...SRC_V('1280x720'), ...SRC_A, '-map', '0:v', '-map', '0:v', '-map', '1:a', ...ENC, '-s:v:1', '640x360', '-b:v:0', '1500k', '-b:v:1', '500k',
+    '-f', 'dash', '-seg_duration', '2', '-use_template', '1', '-use_timeline', '0', '-adaptation_sets', 'id=0,streams=v id=1,streams=a',
+    '-init_seg_name', 'init-$RepresentationID$.m4s', '-media_seg_name', 'chunk-$RepresentationID$-$Number$.m4s', path.join(src, 'manifest.mpd')]);
+  const avf = path.join(dir, `vimeo/${CLIP}/psid=0a1b2c/v2/remux/avf`);
+  const groups = [
+    { id: '4e610703-0000-4000-8000-000000000720', rep: 0, width: 1280, height: 720, bitrate: 1700000 },
+    { id: '7ca4748d-0000-4000-8000-000000000360', rep: 1, width: 640, height: 360, bitrate: 600000 },
+  ];
+  const trackJson = (g, st, rep, extra) => {
+    const out = path.join(avf, g.id);
+    fs.mkdirSync(out, { recursive: true });
+    const chunks = fs.readdirSync(src).filter((f) => f.startsWith(`chunk-${rep}-`)).length;
+    const segments = [];
+    for (let n = 1; n <= chunks; n++) {
+      const file = path.join(out, `${st}-${n}.m4s`);
+      fs.copyFileSync(path.join(src, `chunk-${rep}-${n}.m4s`), file);
+      segments.push({ start: (n - 1) * 2, end: Math.min(n * 2, DURATION), url: `segment.m4s?pathsig=8c953e4f~${st}${n}&r=dXMtd2VzdDE%3D&sid=${n}&st=${st}`, size: fs.statSync(file).size });
+    }
+    return {
+      id: g.id,
+      avg_id: 'd62ae05f',
+      base_url: `${g.id}/`,
+      format: 'mp42',
+      mime_type: `${st}/mp4`,
+      ...extra,
+      max_segment_duration: 2,
+      init_segment: fs.readFileSync(path.join(src, `init-${rep}.m4s`)).toString('base64'),
+      init_segment_url: '',
+      segments,
+    };
+  };
+  const json = {
+    clip_id: CLIP,
+    base_url: '../../../../../remux/avf/',
+    video: groups.map((g) =>
+      trackJson(g, 'video', g.rep, { codecs: 'avc1.64001F', bitrate: g.bitrate, avg_bitrate: g.bitrate, duration: DURATION, framerate: 25, width: g.width, height: g.height })
+    ),
+    audio: groups.map((g) =>
+      trackJson(g, 'audio', 2, { codecs: 'mp4a.40.2', bitrate: 96000, avg_bitrate: 96000, duration: DURATION, channels: 1, sample_rate: 44100, audio_primary: true })
+    ),
+  };
+  const playlist = path.join(dir, VIMEO_PLAYLIST.split('?')[0]);
+  fs.mkdirSync(path.dirname(playlist), { recursive: true });
+  fs.writeFileSync(playlist, JSON.stringify(json));
+  // Like the player: read the manifest, then fetch the first parts of a video and an audio track.
+  const player = (title, manifest) => `<!DOCTYPE html><html><head><title>${title}</title></head><body style="font-family:sans-serif">
+<h1>${title}</h1><p>A stand-in for the Vimeo player: it loads Vimeo's JSON manifest and then its parts.</p><script>
+(async () => {
+  const url = new URL(${JSON.stringify(manifest)}, location.href);
+  const j = await (await fetch(url)).json();
+  const base = new URL(j.base_url, url);
+  for (const t of [j.video[j.video.length - 1], j.audio[0]])
+    for (const s of t.segments) await (await fetch(new URL(s.url, new URL(t.base_url, base)))).arrayBuffer();
+  document.title += ' (played)';
+})();
+</script></body></html>`;
+  fs.writeFileSync(path.join(dir, 'vimeo/index.html'), player('Vimeo lesson', `/${VIMEO_PLAYLIST}`));
+
+  // DRM: an encrypted init segment carries a pssh box. The path doesn't say drm,
+  // so the box alone must give it away. Its parts are the clear ones above.
+  const pssh = Buffer.concat([Buffer.from([0, 0, 0, 32]), Buffer.from('pssh'), Buffer.alloc(24)]);
+  const drm = structuredClone(json);
+  drm.base_url = `/vimeo/${CLIP}/psid=0a1b2c/v2/remux/avf/`;
+  for (const t of [...drm.video, ...drm.audio]) t.init_segment = Buffer.concat([Buffer.from(t.init_segment, 'base64'), pssh]).toString('base64');
+  fs.mkdirSync(path.join(dir, 'vimeodrm/v2/playlist/av/primary'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'vimeodrm/v2/playlist/av/primary/playlist.json'), JSON.stringify(drm));
+  fs.writeFileSync(path.join(dir, 'vimeodrm/index.html'), player('Vimeo lesson (DRM)', 'v2/playlist/av/primary/playlist.json?pathsig=x'));
+
+  // Video parts with no manifest the app knows (like a player with its own private format).
+  fs.mkdirSync(path.join(dir, 'unknown/parts'), { recursive: true });
+  for (let n = 1; n <= 3; n++) fs.copyFileSync(path.join(src, `chunk-1-${n}.m4s`), path.join(dir, `unknown/parts/${n}.mp4`));
+  fs.copyFileSync(path.join(src, 'init-1.m4s'), path.join(dir, 'unknown/parts/0.mp4'));
+  fs.writeFileSync(
+    path.join(dir, 'unknown/index.html'),
+    `<!DOCTYPE html><html><head><title>Private player</title></head><body style="font-family:sans-serif">
+<h1>Private player</h1><p>This page fetches video parts, but no manifest the app knows.</p><script>
+(async () => {
+  for (let n = 0; n <= 3; n++) await (await fetch('parts/' + n + '.mp4?range=' + n)).arrayBuffer();
+  document.title += ' (played)';
+})();
+</script></body></html>`
+  );
+  fs.rmSync(src, { recursive: true, force: true });
 }
 
 const TYPES = {
@@ -139,6 +245,7 @@ const TYPES = {
   '.ts': 'video/mp2t',
   '.mpd': 'application/dash+xml',
   '.m4s': 'video/iso.segment',
+  '.json': 'application/json',
 };
 
 // A tiny static server with Range support (video elements need it).
@@ -168,7 +275,14 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = f
         return;
       }
     }
-    const p = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+    let p = path.join(dir, decodeURIComponent(url.pathname));
+    // Vimeo-style parts: <track dir>/segment.m4s?sid=<n>&st=<video|audio> is <st>-<n>.m4s.
+    let typeOverride = null;
+    if (url.pathname.endsWith('/segment.m4s') && url.searchParams.get('sid')) {
+      const st = url.searchParams.get('st') === 'audio' ? 'audio' : 'video';
+      p = path.join(path.dirname(p), `${st}-${Number(url.searchParams.get('sid'))}.m4s`);
+      typeOverride = `${st}/mp4`;
+    }
     if (!p.startsWith(dir) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) {
       const index = path.join(p, 'index.html');
       if (fs.existsSync(index)) return send(index);
@@ -178,7 +292,7 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = f
     send(p);
     function send(file) {
       const size = fs.statSync(file).size;
-      const type = TYPES[path.extname(file)] || 'application/octet-stream';
+      const type = typeOverride || TYPES[path.extname(file)] || 'application/octet-stream';
       const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
       const stream = (opts) => {
         const chunk = 16 * 1024;

@@ -127,6 +127,36 @@ export async function run() {
       });
     }
 
+    // 2.11: Vimeo's own JSON manifest, and a line for parts of an unknown format.
+    const vpage = await call('open_page', { url: `${site.url}vimeo/`, wait_seconds: 3 });
+    const vids = vpage.data.videos;
+    const vimeo = vids.find((v) => v.kind === 'vimeo');
+    check(`the Vimeo JSON stream is listed with both qualities, nothing else (${vids.map((v) => `${v.kind} ${v.qualities?.join('/')} ${v.duration_s} s`).join(', ')})`, () =>
+      assert.ok(vids.length === 1 && vimeo?.can_download && vimeo.qualities.join() === '720p,360p' && vimeo.duration_s === DURATION && vimeo.url.includes('/playlist.json?'))
+    );
+    for (const [label, quality, expectHeight] of [['Vimeo JSON, best quality', undefined, 720], ['Vimeo JSON, asked for 360p', '360p', 360]]) {
+      const started = await call('download_video', { video_id: vimeo.id, quality });
+      assert.ok(!started.isError, `${label}: ${started.data}`);
+      const done = await call('download_status', { download_id: started.data.id, wait_seconds: 60 });
+      assert.equal(done.data.state, 'done', `${label}: ${JSON.stringify(done.data)}`);
+      const p = probe(done.data.file);
+      check(`${label} downloaded: ${path.basename(done.data.file)}, ${p.duration.toFixed(1)} s, ${p.video?.width}x${p.video?.height}, audio: ${p.audio}`, () => {
+        assert.ok(Math.abs(p.duration - DURATION) < 0.5);
+        assert.equal(p.video?.height, expectHeight);
+        assert.ok(p.audio);
+      });
+    }
+    const vdrm = (await call('open_page', { url: `${site.url}vimeodrm/`, wait_seconds: 3 })).data.videos;
+    check(`the Vimeo JSON stream with a DRM box is refused: "${vdrm[0]?.reason}"`, () =>
+      assert.ok(vdrm.length === 1 && vdrm[0].kind === 'vimeo' && !vdrm[0].can_download && vdrm[0].protection === 'drm')
+    );
+    const unknown = (await call('open_page', { url: `${site.url}unknown/`, wait_seconds: 3 })).data.videos;
+    check(`parts with no known manifest give one "not supported yet" entry: "${unknown[0]?.reason}"`, () =>
+      assert.ok(unknown.length === 1 && unknown[0].kind === 'unsupported' && !unknown[0].can_download && /isn't supported yet/.test(unknown[0].reason))
+    );
+    const noDl = await call('download_video', { video_id: unknown[0].id });
+    check('download_video on it says why it cannot', () => assert.ok(noDl.isError && /supported yet/.test(noDl.data)));
+
     const shot = await call('screenshot');
     const png = Buffer.from(shot.data.data, 'base64');
     fs.writeFileSync(path.join(proof, 'mcp-screenshot.png'), png);

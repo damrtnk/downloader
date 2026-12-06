@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseM3u8, audioFor } from './hls.js';
 import { parseMpd } from './dash.js';
+import { parseVimeo, looksVimeoManifest, hasDrmBoxes } from './vimeo.js';
 import { downloadTracks, hlsParts } from './segments.js';
 
 // Our own requests carry the page's Referer in this header; it is swapped for a
@@ -19,6 +20,11 @@ const REFERER_MARK = 'x-downloader-referer';
 // never taken for a page's videos.
 const OWN_MARK = 'x-downloader-own';
 const PLAIN_EXT = /\.(mp4|m4v|webm|mov|mkv|ogv)$/i;
+// After this many video or audio parts that no known stream explains, the page
+// gets one line: a video plays, but its format isn't supported yet.
+const UNKNOWN_PARTS = 3;
+const UNSUPPORTED = "A video is playing, but its format isn't supported yet.";
+const STREAM_KINDS = new Set(['hls', 'dash', 'vimeo']);
 
 function lowerHeaders(h = {}) {
   const out = {};
@@ -90,7 +96,7 @@ export class Core extends EventEmitter {
   }
 
   addPage(wc) {
-    const page = { wc, seen: new Set(), childUrls: new Set(), generation: 0 };
+    const page = { wc, seen: new Set(), childUrls: new Set(), generation: 0, parts: 0, pending: 0 };
     this.pages.set(wc.id, page);
     if (!this.active) this.active = page;
     return page;
@@ -169,6 +175,11 @@ export class Core extends EventEmitter {
       this.handleDash(page, d.url, { referer, userAgent });
       return;
     }
+    if (looksVimeoManifest(d.url, ct)) {
+      page.seen.add(d.url);
+      this.handleVimeo(page, d.url, { referer, userAgent });
+      return;
+    }
     // Plain files: what a <video> element (or a direct link) loads as one file.
     const isMediaRequest = d.resourceType === 'media' || d.resourceType === 'mainFrame' || d.resourceType === 'subFrame';
     const looksVideo = (ct.startsWith('video/') && !ct.includes('mp2t')) || (PLAIN_EXT.test(p) && !ct.startsWith('text/'));
@@ -179,6 +190,35 @@ export class Core extends EventEmitter {
       if (range && /\/(\d+)$/.test(range)) size = Number(range.match(/\/(\d+)$/)[1]);
       else if (d.statusCode === 200 && h['content-length']) size = Number(h['content-length']);
       this.addVideo(page, { kind: 'file', url: d.url, mime: ct || null, size, referer, userAgent, canDownload: true });
+      return;
+    }
+    // A part of a stream, fetched by a player script (video/*, audio/*, MPEG-TS).
+    if (d.resourceType === 'xhr' && /^(video|audio)\//.test(ct)) {
+      page.parts++;
+      this.checkUnsupported(page, d.url);
+    }
+  }
+
+  // Parts keep coming but no stream on the page explains them: one entry says
+  // so, instead of nothing. Not while a manifest is still being read; gone as
+  // soon as a stream is found.
+  checkUnsupported(page, url) {
+    if (page.parts < UNKNOWN_PARTS || page.pending > 0 || page.unsupported) return;
+    if (this.listVideos(page.wc).some((v) => STREAM_KINDS.has(v.kind))) return;
+    page.unsupported = this.addVideo(page, { kind: 'unsupported', url: url || page.wc.getURL(), canDownload: false, reason: UNSUPPORTED });
+  }
+
+  // Runs a manifest handler, holding the "unsupported" line back meanwhile.
+  async reading(page, fn) {
+    const gen = page.generation;
+    page.pending++;
+    try {
+      await fn();
+    } finally {
+      if (page.generation === gen) {
+        page.pending--;
+        this.checkUnsupported(page);
+      }
     }
   }
 
@@ -219,16 +259,41 @@ export class Core extends EventEmitter {
     };
   }
 
-  async handleDash(page, url, ctx) {
+  handleDash(page, url, ctx) {
+    return this.reading(page, () => this.handleSegmented(page, url, ctx, 'dash', parseMpd));
+  }
+
+  // Vimeo's JSON manifest: read like DASH. Its init segment usually sits in the
+  // JSON; when it is a separate file, the best video's init is fetched to look
+  // for DRM boxes.
+  handleVimeo(page, url, ctx) {
+    return this.reading(page, () =>
+      this.handleSegmented(page, url, ctx, 'vimeo', parseVimeo, async (m) => {
+        const t = m.video[0] || m.audio[0];
+        const init = t?.parts[0];
+        if (m.protection !== 'drm' && !t.init && init?.uri) {
+          try {
+            if (hasDrmBoxes(await this.fetchBytes(init.uri, null, ctx.referer))) m.protection = 'drm';
+          } catch (e) {
+            console.error('[vimeo] init fetch failed', e.message);
+          }
+        }
+      })
+    );
+  }
+
+  // DASH and Vimeo's JSON: a manifest that lists every part of every track.
+  async handleSegmented(page, url, ctx, kind, parse, check) {
     const gen = page.generation;
     let mpd;
     try {
-      mpd = parseMpd(await this.fetchText(url, ctx.referer), url);
+      mpd = parse(await this.fetchText(url, ctx.referer), url);
     } catch (e) {
-      console.error('[dash] fetch failed', url, e.message);
+      console.error(`[${kind}] fetch failed`, url, e.message);
       return;
     }
     if (!mpd || (!mpd.video.length && !mpd.audio.length)) return;
+    if (check) await check(mpd);
     const tracksOf = (videoRep) => [videoRep, mpd.audio[0]].filter(Boolean);
     const qualities = dedupe(
       (mpd.video.length ? mpd.video : mpd.audio).map((r) => ({
@@ -240,7 +305,7 @@ export class Core extends EventEmitter {
     );
     this.addVideo(page, {
       gen,
-      kind: 'dash',
+      kind,
       url,
       quality: qualities[0].label,
       qualities,
@@ -252,7 +317,11 @@ export class Core extends EventEmitter {
     });
   }
 
-  async handleHls(page, url, ctx) {
+  handleHls(page, url, ctx) {
+    return this.reading(page, () => this.readHls(page, url, ctx));
+  }
+
+  async readHls(page, url, ctx) {
     const gen = page.generation;
     let text;
     try {
@@ -327,6 +396,11 @@ export class Core extends EventEmitter {
       canDownload = false;
       reason = 'The stream is encrypted. This version does not download encrypted streams.';
     }
+    // A stream explains the parts: the "unsupported" line goes.
+    if (STREAM_KINDS.has(v.kind) && page.unsupported) {
+      this.videos.delete(page.unsupported.id);
+      page.unsupported = null;
+    }
     const id = `v${this.nextVideo++}`;
     const video = {
       id,
@@ -351,6 +425,9 @@ export class Core extends EventEmitter {
     page.generation++;
     page.seen.clear();
     page.childUrls.clear();
+    page.parts = 0;
+    page.pending = 0;
+    page.unsupported = null;
     for (const [id, v] of this.videos) if (v.page === page) this.videos.delete(id);
     this.emit('change');
   }

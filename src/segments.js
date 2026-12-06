@@ -62,7 +62,8 @@ async function fetchParts({ parts, out, net, onPart, signal }) {
         if (signal.aborted) throw new Error('cancelled');
         const i = next++;
         const p = parts[i];
-        results[i] = await withRetry(() => net.bytes(p.uri, p.range), `part ${p.uri}`);
+        // A part may come inside the manifest (Vimeo's base64 init segment).
+        results[i] = p.data ?? (await withRetry(() => net.bytes(p.uri, p.range), `part ${p.uri}`));
         while (written < parts.length && results[written]) {
           fs.writeSync(fd, results[written]);
           results[written] = true; // free the buffer
