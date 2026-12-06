@@ -278,6 +278,24 @@ YouTube, researched 2026-12-06, not built: OLG Hamburg (21 Nov 2024, 5 U 54/23) 
 
 - Al Jazeera, in a shown window (Reject all, then Play; also once with Allow all), 4 runs: the panel shows one entry, the HLS stream (5 qualities, 2848 s), nothing folded. No pre-roll played in any run (IMA's `s0.2mdn.net/instream/video/client.js` loads and is marked `AD`; no ad video came), so where its ad video comes from is still unseen; the sweep didn't log its host.
 
+### 2026-12-06 — Task 2.14 (clicks in the agent's hidden window)
+
+- Two causes, both proven on a local stand-in against the old code (button found in the screenshot, clicked there: nothing happened; clicked at its page position: still nothing):
+  - Wrong scale. The hidden agent page renders offscreen at the window's size (1280x800, 1 pixel per page pixel), not at the view's bounds (920 wide). The `screenshot` tool shrank that frame to 920 wide, so screenshot pixels were 0.72 of page pixels and every click landed up and left of its target. This was Dailymotion's whole problem (its dialog is in the top page). Now an offscreen screenshot keeps its size (1280x800): its pixels are page pixels. A shown window's capture is still scaled to the view (HiDPI).
+  - No input into cross-site iframes. `webContents.sendInputEvent` always lands in the top page, also in a shown window (site isolation puts a cross-site iframe in its own process; that call skips Chromium's routing). The DevTools protocol's `Input.dispatchMouseEvent` routes into the iframe in a shown window, but not offscreen (no hit-testing across frames there): the top page gets the click. Fix (`src/click.js`): the app attaches the page's debugger (`wc.debugger`), auto-attaches every out-of-process iframe (`Target.setAutoAttach`, flatten; an iframe's target id is its frame id), finds the frame under the point itself (`DOM.getNodeForLocation`; an iframe hit goes one level down, minus its content box from `DOM.getBoxModel`) and sends the click to that frame's session in its own coordinates. Trusted events, same path shown and hidden. `DOWNLOADER_DEBUG=1` logs where each click went (`[click] x,y -> page|iframe <url> at x,y`).
+- Tried and dropped: a hidden window without offscreen rendering. Clicks route there, but it paints nothing (`requestAnimationFrame` 0 per second, `capturePage` and CDP `Page.captureScreenshot` time out). `incrementCapturerCount` is gone from Electron 45; `capturePage(undefined, { stayHidden: true })` worked once, then hung. Turning site isolation off would also fix the iframes, at a security cost; not done.
+- 2.13's "cross-site iframes never render on the local test server" did not come back: a `localhost` iframe and one on a mapped ad host (`s0.2mdn.net`) on a `127.0.0.1` page both rendered and ran their script, hidden and shown. Likely it was the click or the scale above, not the frame.
+- Stand-in `consent/`: a full-page overlay holds a cross-site iframe (from the test's second server on `localhost`) with a green "Reject all"; behind it a magenta Play. Both act only on trusted clicks. The test finds each button by its color in the screenshot (ffmpeg to raw RGB), clicks there, and gets the video listed. Screenshots: `.proof/2.14/`.
+- `test/real.mjs`: `click` may be a list of points (`[[x, y], ...]`, 3 s apart), `wait` sets the seconds after the last one (default 6); a URL given on the command line that is in `real-sites.json` keeps its clicks. Clicks are in the hidden window's pixels (1280x800).
+- Real pages, 2026-12-06, `node test/real.mjs <Dailymotion> <Al Jazeera>`, hidden (no `--show`), lowest video quality:
+
+| site | clicks | found | downloaded | quality | length | note |
+|---|---|---|---|---|---|---|
+| Dailymotion | Continue without accepting (640, 608) | hls 576p/480p/384p, 106 s | yes | 512x416 | 106 s | 6.3 MB; plays by itself after the click |
+| Al Jazeera (Brightcove) | Reject all (1122, 690), Play (432, 347), wait 25 s | hls 1080p…270p, 2848 s (main), and the pre-roll | yes | 480x270 | 2848 s | 186.1 MB |
+
+- Al Jazeera's pre-roll is now seen: after Play, IMA plays an ad from `rr1---sn-….googlevideo.com/videoplayback?…`, listed as a plain file (folded, not main once the HLS arrives about 10 s later; for those 10 s it is the only, so the main, entry). Not blocked by the ad list: `googlevideo.com` is also YouTube's own CDN (2.16 needs it). Telling the two apart (e.g. the ad's query or its IMA initiator) is open; left as is.
+
 ## Ideas
 
 - Plain AES-128 encrypted HLS (no DRM): decide whether it is legal to support.
