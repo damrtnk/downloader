@@ -3,7 +3,7 @@
 ## Now
 
 - Working on: Milestone 2
-- Stopped at: 2.7–2.10 done (search, navigation and bookmarks, encrypted logins, tabs); README picture and text refreshed; 2.3 built up to the step before going public; 2.4 prepared, 2026-12-06. 2.11 added (Vimeo's JSON format, from my Skool test) and built first.
+- Stopped at: 2.7–2.10 done (search, navigation and bookmarks, encrypted logins, tabs); README picture and text refreshed; 2.3 built up to the step before going public; 2.4 prepared, 2026-12-06. 2.11 added (Vimeo's JSON format, from my Skool test) and built first; built and passing `npm test` and `npm run test:dist`, waiting for the verifier.
 - Next: 2.11; then ask again for the OK to go public, and after it: back up the history (`git bundle`), rewrite it without the Co-Authored-By lines, force push, make the repo public, screenshot the README on GitHub, tick 2.3; run the release workflow by hand, fix until all three runners pass, push tag `v0.1.0` (2.4); then 2.5 (YOUR STEP) and 2.6
 
 ## Format
