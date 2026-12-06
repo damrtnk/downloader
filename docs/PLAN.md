@@ -2,9 +2,9 @@
 
 ## Now
 
-- Working on: Milestone 2, task 2.15 (built: Threads folded into one entry, the sweep in `test/real-sites.json`, table in NOTES.md; awaiting the verifier)
-- Stopped at: 2.7–2.10 done (search, navigation and bookmarks, encrypted logins, tabs); README picture and text refreshed; 2.3 built up to the step before going public; 2.4 prepared, 2026-12-06. 2.11 done (Vimeo's JSON format, the "not supported yet" line). Big sites asked for before going public (2026-12-06): sweep of 22 public pages, 16 work; tasks 2.12–2.18 added and OK'd (2.16 YouTube decided by me); 2.12–2.14 and 2.18 done.
-- Next: build 2.15, 2.16 (YouTube), 2.17 (fast lane), in that order; then ask again for the OK to go public, and after it: back up the history (`git bundle`), rewrite it without the Co-Authored-By lines, force push, make the repo public, screenshot the README on GitHub, tick 2.3; run the release workflow by hand, fix until all three runners pass, push tag `v0.1.0` (2.4); then 2.5 (YOUR STEP) and 2.6
+- Working on: Milestone 2
+- Stopped at: 2.7–2.10 done (search, navigation and bookmarks, encrypted logins, tabs); README picture and text refreshed; 2.3 built up to the step before going public; 2.4 prepared, 2026-12-06. 2.11 done (Vimeo's JSON format, the "not supported yet" line). Big sites asked for before going public (2026-12-06): sweep of 22 public pages, 16 work; tasks 2.12–2.18 added and OK'd (2.16 YouTube decided by me); 2.12–2.15 and 2.18 done.
+- Next: build 2.16 (YouTube), 2.17 (fast lane), in that order; then ask again for the OK to go public, and after it: back up the history (`git bundle`), rewrite it without the Co-Authored-By lines, force push, make the repo public, screenshot the README on GitHub, tick 2.3; run the release workflow by hand, fix until all three runners pass, push tag `v0.1.0` (2.4); then 2.5 (YOUR STEP) and 2.6
 
 ## Format
 
@@ -121,7 +121,7 @@ Decided 2026-12-06 (planning): fully open source, the repo goes public. The READ
   - Why: the Instagram reel downloaded without sound: its player never fetched an audio file. Bilibili lists only 360p; Facebook lists 1080p only on runs where its player switches up. Per yt-dlp, Facebook, Instagram and Threads carry a standard DASH manifest (MPD, URL-encoded) inside the page's or API's JSON; Bilibili carries its own JSON `dash` object with every quality and the audio.
   - What: an MPD found inside any JSON or HTML response the page gets is read like an .mpd response (generic, covers Facebook, Instagram, Threads); Bilibili's `dash` object is read as the one site format. The entry then offers every quality with sound and replaces the pieces entry for the same video. Same in the window and over MCP.
   - Done when: local stand-ins (a page whose JSON carries a URL-encoded MPD with 2 qualities and separate audio; a Bilibili-style `dash` object) are listed with all qualities and download with sound (ffprobe); real: the Instagram reel downloads with sound and its full length, Bilibili offers more than 360p, Facebook offers its top quality on every run. `npm test` and `npm run test:dist` pass (screenshots in `.proof/2.18/`).
-- [ ] 2.15 The big-sites check, repeatable (added 2026-12-06)
+- [x] 2.15 The big-sites check, repeatable (done 2026-12-06: 178 checks from the source, 180 against the AppImage; `--list` on 32 pages: 31 download, Vimeo refused as DRM (Odysee after adding a cookie click, rerun alone); Threads one entry; X/Reddit regression from 2.13 fixed, sound plus picture again) (added 2026-12-06)
   - What: `test/real-sites.json` gets the sweep's public pages (official accounts, no DRM, no adult sites, no YouTube), with per-page clicks where a page needs them; `node test/real.mjs --list` downloads the lowest *video* quality of each and prints the table; the dated table goes into NOTES.md.
   - Note from 2.13: `real.mjs` already picks the main video at its lowest quality with a picture.
   - Also: Threads lists one video twice since 2.18 (the plain file and a DASH entry, 39.3 s and 39.2 s): fold them into one entry. Swap the silent Instagram reel for the NASA JPL one (`instagram.com/reel/DgYb8u4OtaR/`).
