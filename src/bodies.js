@@ -19,7 +19,8 @@ const MAX_BODY = 8 * 1048576;
 const TEXT = /html|json|javascript|text\/plain/i;
 const SCRIPT_TYPES = new Set(['XHR', 'Fetch']);
 
-// wc: the page. hooks: generation() (the page's current generation), body({ url,
+// wc: the page. hooks: generation(isDocument) (the page's current generation;
+// null for a script request while a new page is on its way), body({ url,
 // text, gen }) for a body with a marker.
 export function watchBodies(wc, { generation, body }) {
   let s;
@@ -46,7 +47,7 @@ export function watchBodies(wc, { generation, body }) {
     const sid = sessionId || undefined;
     if (method === 'Fetch.requestPaused') {
       // A document on its way to the page: read it if it is text, then always let it through.
-      const gen = generation();
+      const gen = generation(true);
       let text = null;
       try {
         const h = Object.fromEntries((params.responseHeaders || []).map(({ name, value }) => [name.toLowerCase(), value]));
@@ -64,7 +65,9 @@ export function watchBodies(wc, { generation, body }) {
     if (method === 'Network.responseReceived') {
       const r = params.response;
       if (!SCRIPT_TYPES.has(params.type) || !TEXT.test(r.mimeType || '') || r.status >= 400 || !/^https?:/.test(r.url)) return;
-      pending.set(key, { url: r.url, gen: generation() });
+      const gen = generation(false);
+      if (gen == null) return;
+      pending.set(key, { url: r.url, gen });
       if (pending.size > 500) pending.delete(pending.keys().next().value);
     } else if (method === 'Network.loadingFailed') {
       pending.delete(key);

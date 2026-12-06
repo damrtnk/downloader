@@ -215,10 +215,14 @@ export class Core extends EventEmitter {
     const page = { wc, seen: new Set(), childUrls: new Set(), generation: 0, parts: 0, pending: 0, pieces: new Map(), probing: 0, media: [], order: '' };
     this.pages.set(wc.id, page);
     if (!this.active) this.active = page;
+    // From the start of a navigation until the new page commits, the old page
+    // still fetches (a player keeps going): none of that belongs to the new one.
+    const settled = () => (page.navigating = false);
+    for (const ev of ['did-navigate', 'did-fail-load', 'did-stop-loading']) wc.on?.(ev, settled);
     // Streams named only in the page's own data (its HTML or JSON).
     if (wc.debugger)
       watchBodies(wc, {
-        generation: () => page.generation,
+        generation: (isDocument) => (page.navigating && !isDocument ? null : page.generation),
         body: (b) => this.inspectBody(page, b),
       });
     return page;
@@ -279,6 +283,7 @@ export class Core extends EventEmitter {
   // Called for every response a page gets. Decides if it is a video.
   inspect(page, d, reqHeaders) {
     if (d.statusCode >= 400 || page.seen.has(d.url) || page.childUrls.has(d.url)) return;
+    if (page.navigating && d.resourceType !== 'mainFrame') return; // the old page, still fetching
     if (!/^https?:/.test(d.url)) return;
     const h = lowerHeaders(d.responseHeaders);
     const ct = (h['content-type'] || '').toLowerCase();
@@ -554,8 +559,16 @@ export class Core extends EventEmitter {
     } catch (e) {
       console.error('[embedded]', e.message);
     }
-    const ctx = { referer: page.wc.getURL() || url, userAgent: this.ses.getUserAgent() };
-    for (const mpd of found) this.reading(page, () => this.addEmbedded(page, url, mpd, ctx));
+    const pageUrl = page.wc.getURL() || url;
+    for (const mpd of found) {
+      // The Referer the page's player sends for these files: a browser's default
+      // (strict-origin-when-cross-origin) gives a file on another site only the
+      // page's origin. Bilibili's CDN answers 403 to the whole page address.
+      const file = (mpd.video[0] || mpd.audio[0])?.parts[0]?.uri;
+      const sameSite = file && new URL(file).origin === new URL(pageUrl).origin;
+      const ctx = { referer: sameSite ? pageUrl : `${new URL(pageUrl).origin}/`, userAgent: this.ses.getUserAgent() };
+      this.reading(page, () => this.addEmbedded(page, url, mpd, ctx));
+    }
   }
 
   async addEmbedded(page, url, mpd, ctx) {
@@ -694,6 +707,7 @@ export class Core extends EventEmitter {
     const page = this.pageOf(wc);
     if (!page) return;
     page.generation++;
+    page.navigating = true;
     page.seen.clear();
     page.childUrls.clear();
     page.parts = 0;
