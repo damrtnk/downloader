@@ -1,0 +1,111 @@
+# Downloader
+
+A desktop browser that downloads the videos a page plays. You click, or your AI agent does.
+
+![The Downloader window: a page with a video on the left, the videos it found on the right](docs/window.png)
+
+Free and open source. Linux, Windows and macOS.
+
+## Download
+
+- Linux: [AppImage](https://github.com/damrtnk/downloader/releases/latest/download/downloader-linux-x64.AppImage) or [.deb](https://github.com/damrtnk/downloader/releases/latest/download/downloader-linux-x64.deb) (Ubuntu, Debian)
+- Windows: [installer](https://github.com/damrtnk/downloader/releases/latest/download/downloader-windows-x64-setup.exe)
+- macOS, Apple Silicon: [.dmg](https://github.com/damrtnk/downloader/releases/latest/download/downloader-macos-arm64.dmg)
+
+All 64-bit. The Windows and macOS builds are not signed, so both systems warn you once. Steps below.
+
+## Install
+
+**Ubuntu, Debian:** the .deb. On Ubuntu 24.04 and later, use this one.
+
+```sh
+sudo apt install ./downloader-linux-x64.deb
+```
+
+Then open Downloader from the app menu, or run `downloader`.
+
+**Other Linux:** the AppImage.
+
+```sh
+chmod +x downloader-linux-x64.AppImage
+./downloader-linux-x64.AppImage
+```
+
+It refuses to start without Chromium's sandbox. Ubuntu 24.04 and later block that sandbox for AppImages, so there you need the .deb.
+
+**Windows:** run the installer. SmartScreen says it protected your PC: click More info, then Run anyway. It installs for your user only, no admin needed. If Smart App Control is on, Windows blocks unsigned apps and has no exception for a single app, so Downloader won't run there.
+
+**macOS:** open the .dmg and drag Downloader into Applications. Open it once and macOS refuses. Then go to System Settings, Privacy & Security, scroll down, click Open Anyway next to Downloader and confirm. Right-click, Open no longer does this since macOS 15.
+
+## Use it
+
+Paste a page address and press Enter. The videos the page plays show up on the right. Press Download. Files go to your Downloads folder.
+
+If nothing shows up, press play on the page. Some players load the video only then. To log in somewhere, just log in on the page.
+
+## Use it from an agent
+
+The app is also an MCP server. Your agent opens a page, sees the videos, and downloads the one you want. The window stays hidden.
+
+Claude Code:
+
+```sh
+# Linux, .deb
+claude mcp add downloader -- downloader --mcp
+
+# Linux, AppImage
+claude mcp add downloader -- /path/to/downloader-linux-x64.AppImage --mcp
+
+# Windows
+claude mcp add downloader -- "C:\Users\<you>\AppData\Local\Programs\downloader\Downloader.exe" --mcp
+
+# macOS
+claude mcp add downloader -- /Applications/Downloader.app/Contents/MacOS/Downloader --mcp
+```
+
+Any other MCP client: run the app with `--mcp`, it talks over stdin and stdout. Add `--show` to watch what the agent does.
+
+```json
+{ "mcpServers": { "downloader": { "command": "downloader", "args": ["--mcp"] } } }
+```
+
+Tools:
+
+- `open_page`: open a page and list the videos found on it
+- `list_videos`: list them again, for players that load late
+- `download_video`: download one, at the best quality or the one you pick
+- `download_status`: follow a download
+- `screenshot`, `click`: see the page, press play, close a cookie banner
+- `show_window`, `window_status`: a visible window for what only you can do, like a login or a captcha. The login is kept.
+
+Then ask, for example: "Download the video on https://example.com/watch/123".
+
+## What it won't do
+
+- No DRM. Videos protected by Widevine, PlayReady or FairPlay, and encrypted streams, are refused.
+- No links to piracy sites.
+- Nothing phones home. No account, no analytics, no auto-update. Its only traffic is the pages you open.
+
+## How it works
+
+It is an Electron app. It watches what its built-in browser loads and spots video files and HLS and DASH streams. It fetches a stream's parts itself, with the page's cookies, and the bundled ffmpeg joins them into one MP4.
+
+## Run from source
+
+Needs Node 24.
+
+```sh
+git clone https://github.com/damrtnk/downloader
+cd downloader
+npm install
+npm start              # the window
+bin/downloader-mcp     # the MCP server
+npm test               # tests against a local test site
+npm run dist           # installers for this system, into dist/
+```
+
+## License
+
+MIT. The bundled ffmpeg is GPL; its license ships next to it inside the app.
+
+Site: [downloader.damrtnk.com](https://downloader.damrtnk.com). Made by [damrtnk](https://damrtnk.com).
