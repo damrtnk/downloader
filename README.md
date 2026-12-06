@@ -109,6 +109,10 @@ npm test               # tests against a local test site
 npm run dist           # installers for this system, into dist/
 ```
 
+## Contact
+
+Questions, bugs or a takedown request: [d@damrtnk.com](mailto:d@damrtnk.com).
+
 ## License
 
 MIT. The bundled ffmpeg is GPL; its license ships next to it inside the app.
