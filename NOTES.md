@@ -435,6 +435,7 @@ Before the reload after asking for a quality, 1080p failed in 2 of 4 runs (stuck
 - Facebook, logged out, in the window (page view 905 px wide): the page lays out with no player at all (no `<video>` element; the stream is found in the page's data), so its card keeps the placeholder. At 1280 px (the agent's hidden window) the player shows. Electron has no `Browser.setWindowBounds` over CDP, so the script cannot widen the window; a bigger default window is an idea for later.
 - Test helper: `captureTarget` (gui.test.mjs) now tries the newest DevTools target for an address first, each with a 10 s limit: after a cross-site navigation the list can still hold the page's old target, which never answers (the real-pages run hung there).
 - Rename while the panel refreshes: the card being edited keeps the typed text, the caret and the focus across re-renders (render saves and restores them); leaving the field keeps the name, Escape keeps the old one, an empty name goes back to the default.
+- Tests: `test/cards.test.mjs` (18 checks; a new stand-in page `cards/`: an icon, a title with refused characters, a playing video, a paused one with a solid-blue poster, one in a same-site iframe). `npm test`: 237 checks (219 before); `npm run test:dist`: 239. Sizes: AppImage 145.4 MB (unchanged), .deb 123.7 MB (123.6). Real pages (`node test/cards-real.mjs`): complete cards on YouTube, hls.js, dash.js and w3schools; Facebook has icon, length and name but no thumbnail (no player at this width, above).
 
 ## Ideas
 
