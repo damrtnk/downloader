@@ -1,0 +1,12 @@
+[
+  { "name": "w3schools (MP4 in a page)", "url": "https://www.w3schools.com/html/html5_video.asp" },
+  { "name": "hls.js demo (HLS)", "url": "https://hlsjs.video-dev.org/demo/" },
+  { "name": "dash.js sample (DASH)", "url": "https://reference.dashif.org/dash.js/latest/samples/getting-started/auto-load-single-video.html" },
+  { "name": "Wikimedia Commons (click Play)", "url": "https://commons.wikimedia.org/wiki/File:Wikipedia_Edit_2014.webm", "click": [455, 284] },
+  { "name": "MDN video element (iframe)", "url": "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video" },
+  { "name": "Internet Archive", "url": "https://archive.org/details/BigBuckBunny_124" },
+  { "name": "TED talk", "url": "https://www.ted.com/talks/sir_ken_robinson_do_schools_kill_creativity" },
+  { "name": "Vimeo", "url": "https://vimeo.com/76979871" },
+  { "name": "PeerTube (Framatube)", "url": "https://framatube.org/w/9c9de5e8-0a1e-484a-b099-e80766180a6d" },
+  { "name": "NASA image library", "url": "https://images.nasa.gov/details/A1Launch" }
+]

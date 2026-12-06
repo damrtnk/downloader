@@ -64,11 +64,37 @@ Sources: downloadhelper.net/faq, github.com/aclap-dev/vdhcoapp, addons.mozilla.o
 - Playwright's Electron launcher (`_electron.launch`) hangs on this app, while a minimal app works; the cause is not found. Workaround: start the app with `--remote-debugging-port` and use `chromium.connectOverCDP`. The page view lives in its own browser profile, which Playwright doesn't list, so it is captured through the DevTools `/json/list` endpoint.
 - Real pages tried over MCP: w3schools (a plain MP4, found right away), Wikimedia Commons (found only after the agent took a screenshot and clicked Play; downloaded 480p WebM, 172 s), and the hls.js demo (HLS 1080p, the full 634 s / 466 MB in about a minute).
 
+### 2026-12-06 — Milestone 1 (more sites)
+
+- DASH reuses the HLS path: the manifest gives an ordered list of parts per track (SegmentTemplate with or without a timeline, SegmentList, or one file fetched in 8 MB byte ranges); the browser fetches them, ffmpeg remuxes. MPD parsing uses `fast-xml-parser`.
+- Logins: `show_window` opens a normal visible window on the agent's browser profile. Chromium writes cookies to disk lazily, so the app flushes them when that window closes and before quitting; then the login survives a restart. Session cookies (no expiry) are dropped on quit, as in a normal browser.
+- Electron grants every permission (camera, mic, location, notifications) unless told otherwise; the app now denies all but fullscreen and clipboard writes. A page could also start downloads by itself, which were saved silently; now they are cancelled and videos among them are listed instead.
+- `getUserMedia` on a machine without a camera fails with NotFoundError before any permission check, so the safety test checks `navigator.permissions` states instead.
+- The MCP SDK client times out a request after 60 s by default. A `download_video` with a long `wait_seconds` needs a longer client timeout (the tests use 15 min). Other agents' clients may have their own limits; polling `download_status` is the safe way.
+- Vimeo serves DASH with real DRM (CENC, Widevine and PlayReady) even for a free public video, so the app refuses it.
+
+Real-site check, 2026-12-06 (`node test/real.mjs --list`, lowest quality):
+
+| site | found | downloaded | quality | length | note |
+|---|---|---|---|---|---|
+| w3schools (MP4 in a page) | yes (file) | yes | 320x176 | 10 s | file, 0.8 MB |
+| hls.js demo (HLS) | yes (hls) | yes | 320x184 | 635 s | hls, 19.1 MB |
+| dash.js sample (DASH) | yes (dash) | yes | 320x180 | 635 s | dash, 35.1 MB |
+| Wikimedia Commons (click Play) | yes (file) | yes | 1920x1080 | 172 s | file, 41.4 MB |
+| MDN video element (iframe) | yes (file) | yes | 640x360 | 596 s | file, 59 MB |
+| Internet Archive | yes (file) | yes | 640x360 | 596 s | file, 59 MB |
+| TED talk | yes (hls, file) | yes | 320x180 | 1152 s | hls, 43.6 MB |
+| Vimeo | yes (dash) | - |  |  | refused: DRM |
+| PeerTube (Framatube) | yes (hls) | yes | 426x240 | 114 s | hls, 3.6 MB |
+| NASA image library | yes (file) | yes | 1920x1080 | 60 s | file, 34.6 MB |
+
+Downloaded from 9 of 10 pages; the 10th is DRM-protected and refused on purpose.
+
 ## Ideas
 
-- DASH (.mpd) downloads: they are already detected and listed as "not supported yet".
-- Let the agent and the window share one browser profile, so a login done in the window works for the agent.
-- Quality choice instead of always taking the best.
 - Plain AES-128 encrypted HLS (no DRM): decide whether it is legal to support.
 - Live streams: right now only what the playlist holds at that moment is downloaded.
 - Installers for Linux (AppImage/deb), then unsigned Windows and macOS builds; the download page on `downloader.damrtnk.com`.
+- Grow the real-site list (news sites, social video, more players) and track the rate over time; add the pages where yt-dlp fails.
+- Live DASH, multi-period DASH (only the first period is downloaded now).
+- MCP progress notifications for long downloads, so clients don't time out while waiting.

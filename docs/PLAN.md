@@ -3,8 +3,8 @@
 ## Now
 
 - Working on: Milestone 1
-- Stopped at: 1.4 done, 2026-12-06
-- Next: 1.5 Real-site check
+- Stopped at: all tasks of milestone 1 done, 2026-12-06
+- Next: the end check of milestone 1 (user), then milestone 2
 
 ## Format
 
@@ -45,7 +45,7 @@ Goal: the app downloads from the sites where other tools fail: DASH streams, the
   - Done when: a new tool show_window opens the agent's browser as a visible window so I can log in by hand; after I close it, the agent's downloads use that login (local test: a page that serves its video only with a login cookie downloads after a login in the shown window, and fails without it); after the app restarts, the login still works.
 - [x] 1.4 Safe like a normal browser (2026-12-06: safety test, 7 checks; the port check catches an open port)
   - Done when: a page asking for the camera, microphone, location or notifications is refused (test page shows "denied"); a download the page starts by itself is not saved silently (agent mode: listed as found, not saved; window: not saved without a click); the app opens no network port (only stdin/stdout for MCP; checked with `ss`); pages get no access to the app or the computer (no Node.js in pages, sandbox on).
-- [ ] 1.5 Real-site check
+- [x] 1.5 Real-site check (2026-12-06: 9 of 10 pages; the 10th, Vimeo, is DRM and refused; table in NOTES.md)
   - Done when: `node test/real.mjs --list` runs a list of about 10 public pages with video (no DRM, nothing pirated) and prints a table: page, found, downloaded, quality, length; the result is recorded in NOTES.md with the date.
 - End check: ask the agent in Claude Code to download from a page of your choice, one that needs a login if you have one, and play the file.
 

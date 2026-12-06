@@ -36,7 +36,8 @@ export async function connect(extraEnv = {}) {
   const client = new Client({ name: 'test-agent', version: '0.0.1' });
   await client.connect(transport);
   const call = async (name, args = {}) => {
-    const r = await client.callTool({ name, arguments: args });
+    // Long downloads with wait_seconds take minutes; the SDK's default request timeout is 60 s.
+    const r = await client.callTool({ name, arguments: args }, undefined, { timeout: 15 * 60 * 1000 });
     const first = r.content[0];
     return { isError: !!r.isError, data: first.type === 'text' ? tryJson(first.text) : first, raw: r };
   };

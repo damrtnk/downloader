@@ -1,6 +1,8 @@
 // Tries real pages over MCP: open, list videos, download the first downloadable
 // one, check the file with ffprobe. Needs the internet.
-//   node test/real.mjs <page-url> [<page-url> ...]
+//   node test/real.mjs <page-url> ...     try the pages given
+//   node test/real.mjs --list            the list in test/real-sites.json, as a table
+//   add --best to download the best quality (default: the lowest, to be quick)
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,41 +10,65 @@ import { fileURLToPath } from 'node:url';
 import { connect, probe } from './mcp.test.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const urls = process.argv.slice(2);
-if (!urls.length) {
-  console.error('usage: node test/real.mjs <page-url> ...');
+const args = process.argv.slice(2);
+const best = args.includes('--best');
+// --list runs test/real-sites.json and prints a table; otherwise the URLs given.
+const sites = args.includes('--list')
+  ? JSON.parse(fs.readFileSync(path.join(root, 'test/real-sites.json'), 'utf8'))
+  : args.filter((a) => !a.startsWith('--')).map((url) => ({ name: url, url }));
+if (!sites.length) {
+  console.error('usage: node test/real.mjs [--list] [--best] [<page-url> ...]');
   process.exit(2);
 }
+fs.mkdirSync(path.join(root, '.proof/real'), { recursive: true });
 
-const { client, call } = await connect();
-let failed = 0;
-for (const [i, url] of urls.entries()) {
-  console.log(`\n${url}`);
-  const opened = await call('open_page', { url, wait_seconds: 8 });
-  if (opened.isError) {
-    console.log(`  ✗ ${opened.data}`);
-    failed++;
-    continue;
+// The page's main video: the longest one that can be downloaded.
+const mainVideo = (videos) =>
+  videos.filter((v) => v.can_download).sort((a, b) => (b.duration_s || 0) - (a.duration_s || 0) || (b.size_mb || 0) - (a.size_mb || 0))[0];
+
+const { client, call, tmp } = await connect();
+const rows = [];
+for (const [i, site] of sites.entries()) {
+  const row = { site: site.name, found: '-', downloaded: '-', quality: '', length: '', note: '' };
+  rows.push(row);
+  console.log(`\n${site.name}  ${site.url}`);
+  try {
+    let r = await call('open_page', { url: site.url, wait_seconds: 8 });
+    if (r.isError) throw new Error(String(r.data).slice(0, 80));
+    if (site.click) r = await call('click', { x: site.click[0], y: site.click[1], wait_seconds: 6 });
+    const shot = await call('screenshot');
+    if (!shot.isError) fs.writeFileSync(path.join(root, `.proof/real/${String(i + 1).padStart(2, '0')}.png`), Buffer.from(shot.data.data, 'base64'));
+    const videos = r.data.videos;
+    for (const v of videos) console.log(`  found ${v.id}: ${v.kind} ${v.qualities?.join('/') || ''} ${v.duration_s ?? '?'} s, can_download=${v.can_download} ${v.reason || ''} ${v.url.slice(0, 80)}`);
+    const pick = mainVideo(videos);
+    row.found = videos.length ? `yes (${[...new Set(videos.map((v) => v.kind))].join(', ')})` : 'no';
+    if (!pick) {
+      row.note = videos.length ? videos.map((v) => v.reason).filter(Boolean)[0] || 'nothing downloadable' : 'no video found';
+      continue;
+    }
+    const quality = best || !pick.qualities ? undefined : pick.qualities[pick.qualities.length - 1];
+    const d = (await call('download_video', { video_id: pick.id, quality, wait_seconds: 300 })).data;
+    if (d.state !== 'done') {
+      row.downloaded = 'no';
+      row.note = String(d.error || d.state).slice(0, 80);
+      continue;
+    }
+    const p = probe(d.file);
+    row.downloaded = 'yes';
+    row.quality = p.video ? `${p.video.width}x${p.video.height}` : 'audio';
+    row.length = `${Math.round(p.duration)} s`;
+    row.note = `${pick.kind}, ${d.size_mb} MB${p.audio ? '' : ', no audio'}`;
+    console.log(`  ✓ ${d.file}`);
+  } catch (e) {
+    row.note = e.message.slice(0, 80);
   }
-  const shot = await call('screenshot');
-  if (!shot.isError) fs.writeFileSync(path.join(root, `.proof/real-${i + 1}.png`), Buffer.from(shot.data.data, 'base64'));
-  const videos = opened.data.videos;
-  for (const v of videos) console.log(`  found ${v.id}: ${v.kind} ${v.quality || ''} ${v.duration_s ?? '?'} s, can_download=${v.can_download} ${v.url.slice(0, 90)}`);
-  const pick = videos.find((v) => v.can_download);
-  if (!pick) {
-    console.log('  ✗ nothing downloadable found');
-    failed++;
-    continue;
-  }
-  const started = await call('download_video', { video_id: pick.id, wait_seconds: 300 });
-  const d = started.data;
-  if (d.state !== 'done') {
-    console.log(`  ✗ download ${d.state}: ${d.error}`);
-    failed++;
-    continue;
-  }
-  const p = probe(d.file);
-  console.log(`  ✓ downloaded ${pick.id} → ${d.file} (${d.size_mb} MB, ${p.duration.toFixed(1)} s, ${p.video?.width}x${p.video?.height}, audio: ${p.audio})`);
 }
 await client.close();
-process.exit(failed ? 1 : 0);
+fs.rmSync(tmp, { recursive: true, force: true });
+
+const cols = ['site', 'found', 'downloaded', 'quality', 'length', 'note'];
+console.log('\n| ' + cols.join(' | ') + ' |\n|' + cols.map(() => '---').join('|') + '|');
+for (const r of rows) console.log('| ' + cols.map((c) => r[c]).join(' | ') + ' |');
+const ok = rows.filter((r) => r.downloaded === 'yes').length;
+console.log(`\nDownloaded from ${ok} of ${rows.length} pages.`);
+process.exit(0);
