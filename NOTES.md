@@ -296,6 +296,27 @@ YouTube, researched 2026-12-06, not built: OLG Hamburg (21 Nov 2024, 5 U 54/23) 
 
 - Al Jazeera's pre-roll is now seen: after Play, IMA plays an ad from `rr1---sn-….googlevideo.com/videoplayback?…`, listed as a plain file (folded, not main once the HLS arrives about 10 s later; for those 10 s it is the only, so the main, entry). Not blocked by the ad list: `googlevideo.com` is also YouTube's own CDN (2.16 needs it). Telling the two apart (e.g. the ad's query or its IMA initiator) is open; left as is.
 
+### 2026-12-06 — Task 2.18 (streams named only in the page's data)
+
+- Where the real pages name their streams (probe of every HTML/JSON body, logged out): all in the page's own HTML, none in a later API answer. Facebook (CNN video): `videoDeliveryLegacyFields.dash_manifest_xml_string`; Instagram and Threads: `video_dash_manifest`; all JSON-escaped (`\u003CMPD ...`), one file per track (`SegmentBase`, absolute signed `BaseURL`). Bilibili: `window.__playinfo__ = {..., data: {dash: {duration, video: [...], audio: [...]}}}`.
+- Instagram reel `Chunk8-jurw`: its own data says `"has_audio":false`, and its MPD has no audio track and lasts 4.967 s. So 2.12's 5 s, silent file was the whole reel: it has no sound. Proven with sound on an official account's reel instead: NASA JPL `instagram.com/reel/DgYb8u4OtaR/` (107 s, 720p/360p, audio).
+- Bilibili logged out: the `dash` object holds 480p and 360p (ids 32 and 16, each in AVC and HEVC) and three audio files; `accept_quality` also names 720p, 1080p, 1080p+ (64, 80, 112), which need a login. So "more than 360p" logged out is 480p.
+- How bodies are read (`src/bodies.js`, on the page's DevTools protocol, shared with the clicks through `src/cdp.js`): documents are held for a moment as they arrive (`Fetch.enable` at the Response stage, `Fetch.getResponseBody`, then `Fetch.continueRequest`); script requests (XHR, fetch) are read once loaded (`Network.getResponseBody`). Only text types (HTML, JSON, JavaScript-typed answers, plain text), at most 8 MB, never scripts or media; only bodies with a marker (`<MPD`, `\u003CMPD`, `%3CMPD`, `&lt;MPD`, `"dash":{`) are parsed (`src/embedded.js`: JSON strings, also nested, URL-encoding and HTML entities are decoded).
+- Traps found: a CDP command to a page that has never loaded anything waits until its first navigation, and `Network.enable` then comes too late to keep the first document's body ("No resource with given identifier found"). Fetching that document again through the session is no fix: Facebook sent a different page (478 KB instead of 968 KB, no MPD). The Fetch domain works from the start, so documents go through it.
+- Entries: each MPD (or `dash` object) is one `dash` entry with every quality and the best audio; DRM is refused (a `ContentProtection` element, a DRM field in the `dash` object, or DRM boxes in the first 4 KB of the best file). Files the player already fetched in pieces with the same path are dropped from the pieces entry, and are never grouped again. The same manifest found twice (Bilibili redirects to `/en/video/...`, two documents) is listed once.
+- Referer: Bilibili's CDN answers 403 to the whole page address as Referer and 206 to `https://www.bilibili.com/` (curl). That is what the player sends (a browser's default policy gives a file on another site only the page's origin). Files named in page data now get that Referer; the page's own requests (pieces) keep theirs.
+- Bug found on the way: after leaving a page whose player was still fetching (Bilibili), its pieces became an entry on the next page (a 314 s "pieces" entry on Facebook). Between the start of a navigation and the new page's commit, the app now ignores everything but the new document.
+- Threads: its page also carries an MPD, so it lists two entries for one video: the plain file (main, 39.3 s, what plays) and the `dash` one (720p/360p, 39.2 s). The plain file still downloads as before; folding the two into one is left open.
+- Real pages, 2026-12-06, `node test/real.mjs` (lowest video quality; `--best` where it says best):
+
+| site | found | downloaded | quality | length | note |
+|---|---|---|---|---|---|
+| Facebook (CNN video), 7 runs | dash 1080p/720p/540p/360p, 44.5 s, in all 7 | yes | 360x360; best 1080x1080 | 44 s | 1.4 MB; best 7.4 MB; with audio |
+| Instagram reel Chunk8-jurw | dash 720p/472p, 5 s | yes | 472x840 | 5 s | no audio: the reel has none (`has_audio:false`) |
+| Instagram reel DgYb8u4OtaR (NASA JPL) | dash 720p/360p, 107 s | yes | 360x640; best 720x1280 | 107 s | 2.6 MB; best 13.2 MB; with audio |
+| Bilibili | dash 480p/360p, 314 s | yes | 640x360; best 852x480 | 314 s | 16.1 MB; best 14.6 MB; with audio |
+| Threads | file 39.3 s (main), dash 720p/360p 39.2 s | yes | 1276x720 | 39 s | the plain file, as before; 3.8 MB |
+
 ## Ideas
 
 - Plain AES-128 encrypted HLS (no DRM): decide whether it is legal to support.
