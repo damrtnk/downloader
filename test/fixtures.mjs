@@ -11,6 +11,12 @@
 //                      the real format's fields): 720p + 360p, separate audio
 //   vimeodrm/          the same JSON with a DRM box in its init segment (must be refused)
 //   unknown/           a page that fetches video parts with no manifest the app knows
+//   pieces/one/        a player script fetches one MP4 in Range pieces (moov at the end),
+//                      and a 3 s "recommendation" MP4 whole
+//   pieces/fb/         video-only 720p and 360p files and an audio-only file, fetched in
+//                      pieces through bytestart/byteend in the query (Facebook style)
+//   pieces/bili/       a video-only and an audio-only .m4s, both served as video/mp4,
+//                      fetched in pieces through Range headers (Bilibili style)
 //   private/           a page whose video is served only after /login (cookie)
 //   safety/            a page that asks for the camera, microphone, location and
 //                      notifications, checks for Node.js, and starts two downloads by itself
@@ -39,7 +45,7 @@ const ENC = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '
 const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 
 // Bump when the site changes, so an old built copy is rebuilt.
-const VERSION = '2.11';
+const VERSION = '2.12';
 
 export function build(dir) {
   const ready = path.join(dir, 'ready');
@@ -94,6 +100,7 @@ export function build(dir) {
   );
 
   buildVimeo(dir);
+  buildPieces(dir);
 
   // Behind a login
   fs.copyFileSync(path.join(dir, 'sample.mp4'), path.join(dir, 'private/secret.mp4'));
@@ -238,6 +245,73 @@ function buildVimeo(dir) {
   fs.rmSync(src, { recursive: true, force: true });
 }
 
+// Stand-ins for players that fetch media files by script, with no manifest.
+// Fragmented files carry a segment index (sidx), like the real ones.
+const FRAG = ['-movflags', '+frag_keyframe+empty_moov+default_base_moof+global_sidx'];
+function buildPieces(dir) {
+  const d = (p) => path.join(dir, 'pieces', p);
+  for (const sub of ['one', 'fb', 'bili']) fs.mkdirSync(d(sub), { recursive: true });
+  // (a) a progressive MP4, moov at the end, and an unrelated 3 s clip.
+  ff([...SRC_V('640x360'), ...SRC_A, ...ENC, d('one/main.mp4')]);
+  ff(['-f', 'lavfi', '-i', 'testsrc2=size=480x270:rate=25:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=3', ...ENC, '-movflags', '+faststart', d('one/clip.mp4')]);
+  // (b) and (c): video-only and audio-only fragmented files.
+  ff([...SRC_V('1280x720'), '-an', ...ENC, ...FRAG, d('fb/v720.mp4')]);
+  ff([...SRC_V('640x360'), '-an', ...ENC, ...FRAG, d('fb/v360.mp4')]);
+  ff([...SRC_A, '-vn', '-c:a', 'aac', '-b:a', '96k', ...FRAG, '-frag_duration', '1000000', d('fb/audio.mp4')]);
+  fs.copyFileSync(d('fb/v360.mp4'), d('bili/12345-1-30016.m4s'));
+  fs.copyFileSync(d('fb/audio.mp4'), d('bili/12345-1-30216.m4s'));
+  const size = (p) => fs.statSync(d(p)).size;
+  // A player: fetches each file in 100 KB pieces, interleaved, the way the page asks for them.
+  const page = (title, how, files) => `<!DOCTYPE html><html><head><title>${title}</title></head><body style="font-family:sans-serif">
+<h1>${title}</h1><p>A stand-in player: it fetches media files by script, ${how}, with no manifest.</p><script>
+const files = ${JSON.stringify(files)};
+const piece = (f, s, e) =>
+  f.mode === 'query'
+    ? fetch(f.url + '?oh=' + Math.random().toString(36).slice(2) + '&bytestart=' + s + '&byteend=' + e)
+    : f.mode === 'range'
+      ? fetch(f.url, { headers: { Range: 'bytes=' + s + '-' + e } })
+      : fetch(f.url);
+(async () => {
+  const at = files.map(() => 0);
+  for (let more = true; more; ) {
+    more = false;
+    for (const [i, f] of files.entries()) {
+      const limit = f.upTo ?? f.size;
+      if (at[i] >= limit) continue;
+      const end = f.mode === 'whole' ? f.size - 1 : Math.min(limit, at[i] + 100000) - 1;
+      await (await piece(f, at[i], end)).arrayBuffer();
+      at[i] = end + 1;
+      more = true;
+    }
+  }
+  document.title += ' (played)';
+})();
+</script></body></html>`;
+  fs.writeFileSync(
+    d('one/index.html'),
+    page('Range pieces', 'one MP4 in Range pieces and a short clip whole', [
+      { url: 'main.mp4', size: size('one/main.mp4'), mode: 'range' },
+      { url: 'clip.mp4', size: size('one/clip.mp4'), mode: 'whole' },
+    ])
+  );
+  // The player starts at 360p, then switches to 720p: both qualities are seen.
+  fs.writeFileSync(
+    d('fb/index.html'),
+    page('Query pieces', 'video and audio apart, the range in the query', [
+      { url: 'v360.mp4', size: size('fb/v360.mp4'), mode: 'query', upTo: Math.min(size('fb/v360.mp4'), 200000) },
+      { url: 'audio.mp4', size: size('fb/audio.mp4'), mode: 'query' },
+      { url: 'v720.mp4', size: size('fb/v720.mp4'), mode: 'query' },
+    ])
+  );
+  fs.writeFileSync(
+    d('bili/index.html'),
+    page('Range m4s', 'a video .m4s and an audio .m4s in Range pieces', [
+      { url: '12345-1-30016.m4s', size: size('bili/12345-1-30016.m4s'), mode: 'range' },
+      { url: '12345-1-30216.m4s', size: size('bili/12345-1-30216.m4s'), mode: 'range' },
+    ])
+  );
+}
+
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.mp4': 'video/mp4',
@@ -292,7 +366,8 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = f
     send(p);
     function send(file) {
       const size = fs.statSync(file).size;
-      const type = typeOverride || TYPES[path.extname(file)] || 'application/octet-stream';
+      // Bilibili serves its .m4s files (audio too) as video/mp4.
+      const type = typeOverride || (file.includes(`${path.sep}pieces${path.sep}`) && file.endsWith('.m4s') ? 'video/mp4' : TYPES[path.extname(file)] || 'application/octet-stream');
       const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
       const stream = (opts) => {
         const chunk = 16 * 1024;
@@ -307,9 +382,17 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = f
         res.on('close', () => s.destroy());
         s.pipe(res);
       };
+      // Facebook style: the range in the query, answered with 200 and just those bytes.
+      if (url.searchParams.has('bytestart') && url.searchParams.has('byteend')) {
+        const start = Number(url.searchParams.get('bytestart'));
+        const end = Math.min(size - 1, Number(url.searchParams.get('byteend')));
+        res.writeHead(200, { 'Content-Type': type, 'Content-Length': end - start + 1 });
+        stream({ start, end });
+        return;
+      }
       if (m) {
         const start = m[1] ? Number(m[1]) : 0;
-        const end = m[2] ? Number(m[2]) : size - 1;
+        const end = m[2] ? Math.min(size - 1, Number(m[2])) : size - 1;
         res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' });
         stream({ start, end });
       } else {

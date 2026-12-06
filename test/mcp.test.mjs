@@ -157,6 +157,43 @@ export async function run() {
     const noDl = await call('download_video', { video_id: unknown[0].id });
     check('download_video on it says why it cannot', () => assert.ok(noDl.isError && /supported yet/.test(noDl.data)));
 
+    // 2.12: media files a player fetches by script, in pieces, with no manifest.
+    const desc = (vs) => vs.map((v) => `${v.kind} ${v.qualities?.join('/')} ${v.duration_s} s`).join(', ');
+    const one = (await call('open_page', { url: `${site.url}pieces/one/`, wait_seconds: 3 })).data.videos;
+    const oneMain = one.find((v) => v.duration_s === DURATION);
+    check(`(a) one MP4 in Range pieces is listed once, the 3 s clip fetched whole apart (${desc(one)})`, () =>
+      assert.ok(
+        one.length === 2 && one.every((v) => v.kind === 'pieces' && v.can_download) && oneMain?.qualities.join() === '360p' && one.some((v) => v.duration_s === 3 && v.qualities.join() === '270p')
+      )
+    );
+    const fb = (await call('open_page', { url: `${site.url}pieces/fb/`, wait_seconds: 3 })).data.videos;
+    check(`(b) video-only 720p and 360p and an audio file, range in the query, are one entry with both qualities (${desc(fb)})`, () =>
+      assert.ok(fb.length === 1 && fb[0].kind === 'pieces' && fb[0].can_download && fb[0].qualities.join() === '720p,360p' && fb[0].duration_s === DURATION)
+    );
+    const bili = (await call('open_page', { url: `${site.url}pieces/bili/`, wait_seconds: 3 })).data.videos;
+    check(`(c) a video .m4s and an audio .m4s in Range pieces are one entry (${desc(bili)})`, () =>
+      assert.ok(bili.length === 1 && bili[0].kind === 'pieces' && bili[0].can_download && bili[0].qualities.join() === '360p' && bili[0].duration_s === DURATION)
+    );
+    // Downloads right after listing: a page's newer listing replaces the ids, so open each page again.
+    for (const [label, pageUrl, pick, quality, expectHeight] of [
+      ['(a) MP4 in Range pieces', 'pieces/one/', (vs) => vs.find((v) => v.duration_s === DURATION), undefined, 360],
+      ['(b) query pieces, best quality', 'pieces/fb/', (vs) => vs[0], undefined, 720],
+      ['(b) query pieces, asked for 360p', 'pieces/fb/', (vs) => vs[0], '360p', 360],
+      ['(c) .m4s in Range pieces', 'pieces/bili/', (vs) => vs[0], undefined, 360],
+    ]) {
+      const v = pick((await call('open_page', { url: `${site.url}${pageUrl}`, wait_seconds: 3 })).data.videos);
+      const started = await call('download_video', { video_id: v.id, quality });
+      assert.ok(!started.isError, `${label}: ${started.data}`);
+      const done = await call('download_status', { download_id: started.data.id, wait_seconds: 60 });
+      assert.equal(done.data.state, 'done', `${label}: ${JSON.stringify(done.data)}`);
+      const p = probe(done.data.file);
+      check(`${label} downloaded: ${path.basename(done.data.file)}, ${p.duration.toFixed(1)} s, ${p.video?.width}x${p.video?.height}, audio: ${p.audio}`, () => {
+        assert.ok(Math.abs(p.duration - DURATION) < 0.5);
+        assert.equal(p.video?.height, expectHeight);
+        assert.ok(p.audio);
+      });
+    }
+
     const shot = await call('screenshot');
     const png = Buffer.from(shot.data.data, 'base64');
     fs.writeFileSync(path.join(proof, 'mcp-screenshot.png'), png);

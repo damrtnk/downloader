@@ -22,6 +22,7 @@ export async function startMcp(api) {
         'If nothing shows up, take a screenshot: the page may need a click on a play button or a cookie banner (use click). ' +
         'If the page needs a login or a captcha, use show_window and let the user do it; the login is remembered. ' +
         'DRM-protected and encrypted streams are refused on purpose. ' +
+        'An entry of kind "pieces" is a file the page\'s player fetches by script, often in pieces (sometimes a video file and an audio file side by side); it downloads as one MP4. ' +
         'An entry of kind "unsupported" means the page plays a video whose format the app cannot read yet; it cannot be downloaded.',
     }
   );

@@ -11,6 +11,7 @@ import { parseM3u8, audioFor } from './hls.js';
 import { parseMpd } from './dash.js';
 import { parseVimeo, looksVimeoManifest, hasDrmBoxes } from './vimeo.js';
 import { downloadTracks, hlsParts } from './segments.js';
+import { probeMp4, groupFiles, fileKey, wholeUrl, hasRangeQuery } from './pieces.js';
 
 // Our own requests carry the page's Referer in this header; it is swapped for a
 // real Referer just before sending (Chromium refuses a cross-site Referer set
@@ -24,7 +25,14 @@ const PLAIN_EXT = /\.(mp4|m4v|webm|mov|mkv|ogv)$/i;
 // gets one line: a video plays, but its format isn't supported yet.
 const UNKNOWN_PARTS = 3;
 const UNSUPPORTED = "A video is playing, but its format isn't supported yet.";
-const STREAM_KINDS = new Set(['hls', 'dash', 'vimeo']);
+// Kinds read from a manifest; with "pieces" (files a player fetches by script,
+// see pieces.js), the kinds that explain a page's parts.
+const MANIFEST_KINDS = new Set(['hls', 'dash', 'vimeo']);
+const STREAM_KINDS = new Set([...MANIFEST_KINDS, 'pieces']);
+// At most this many distinct script-fetched files are examined per page.
+const MAX_PIECE_FILES = 24;
+const PROBE_TIMEOUT = 20000;
+const DRM_REASON = 'Protected by DRM. We do not download DRM-protected videos.';
 
 function lowerHeaders(h = {}) {
   const out = {};
@@ -70,6 +78,58 @@ function pickQuality(v, asked) {
   return q;
 }
 
+// Whether a video can be downloaded, given its protection.
+function verdict(protection = 'none', canDownload = true, reason = null) {
+  if (protection === 'drm') return { canDownload: false, reason: DRM_REASON };
+  if (protection === 'encrypted') return { canDownload: false, reason: 'The stream is encrypted. This version does not download encrypted streams.' };
+  return { canDownload: canDownload ?? true, reason: reason || null };
+}
+
+// Reads a response that ignored our Range header only as far as needed.
+async function readUpTo(res, start, end) {
+  if (start > 16 * 1048576) {
+    res.body?.cancel().catch(() => {});
+    throw new Error('the server ignores byte ranges');
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let got = 0;
+  while (got <= end) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.length;
+  }
+  reader.cancel().catch(() => {});
+  return Buffer.concat(chunks).subarray(start, end + 1);
+}
+
+// One entry from files that play together. Each file with video is a quality
+// (best first); a video-only file gets the best audio-only file next to it.
+function piecesEntry(files) {
+  const bw = (f) => (f.total && f.duration ? (f.total * 8) / f.duration : 0);
+  const videos = files.filter((f) => f.info.hasVideo).sort((a, b) => (b.info.height || 0) - (a.info.height || 0) || bw(b) - bw(a));
+  const audios = files.filter((f) => !f.info.hasVideo).sort((a, b) => bw(b) - bw(a));
+  const qualities = dedupe(
+    (videos.length ? videos : audios).map((f) => ({
+      label: labelOf(f.info.height, bw(f) || null),
+      height: f.info.height,
+      bandwidth: bw(f) || null,
+      files: f.info.hasVideo && !f.info.hasAudio && audios.length ? [f, audios[0]] : [f],
+    }))
+  );
+  const best = qualities[0];
+  return {
+    files,
+    url: best.files[0].url,
+    quality: best.label,
+    qualities,
+    duration: Math.max(...files.map((f) => f.duration || 0)) || null,
+    size: best.files.every((f) => f.total) ? best.files.reduce((s, f) => s + f.total, 0) : null,
+    protection: files.some((f) => f.info.drm) ? 'drm' : 'none',
+  };
+}
+
 export class Core extends EventEmitter {
   // webContents: the first page (the agent's only one); the window adds a page
   // per tab with addPage().
@@ -96,7 +156,7 @@ export class Core extends EventEmitter {
   }
 
   addPage(wc) {
-    const page = { wc, seen: new Set(), childUrls: new Set(), generation: 0, parts: 0, pending: 0 };
+    const page = { wc, seen: new Set(), childUrls: new Set(), generation: 0, parts: 0, pending: 0, pieces: new Map(), probing: 0 };
     this.pages.set(wc.id, page);
     if (!this.active) this.active = page;
     return page;
@@ -160,7 +220,10 @@ export class Core extends EventEmitter {
     if (!/^https?:/.test(d.url)) return;
     const h = lowerHeaders(d.responseHeaders);
     const ct = (h['content-type'] || '').toLowerCase();
-    if (process.env.DOWNLOADER_DEBUG) console.error('[resp]', d.webContentsId, d.statusCode, d.resourceType, ct, d.url.slice(0, 120));
+    if (process.env.DOWNLOADER_DEBUG) {
+      const range = reqHeaders.Range || reqHeaders.range;
+      console.error('[resp]', d.webContentsId, d.statusCode, d.resourceType, ct, range ? `range=${range}` : '', h['content-range'] ? `cr=${h['content-range']}` : '', d.url.slice(0, Number(process.env.DOWNLOADER_DEBUG) > 1 ? 2000 : 120));
+    }
     const p = new URL(d.url).pathname.toLowerCase();
     const referer = reqHeaders.Referer || reqHeaders.referer || page.wc.getURL();
     const userAgent = reqHeaders['User-Agent'] || this.ses.getUserAgent();
@@ -195,15 +258,101 @@ export class Core extends EventEmitter {
     // A part of a stream, fetched by a player script (video/*, audio/*, MPEG-TS).
     if (d.resourceType === 'xhr' && /^(video|audio)\//.test(ct)) {
       page.parts++;
+      if (!ct.includes('mp2t')) this.notePiece(page, d, h, { referer, userAgent });
       this.checkUnsupported(page, d.url);
     }
+  }
+
+  // A media file the player fetches by script, whole or in pieces. Each
+  // distinct file is examined once (probePiece); later pieces only refresh its
+  // address (a signed one may change). Not on a page whose manifest explains
+  // the parts, or while one is being read.
+  notePiece(page, d, h, ctx) {
+    const key = fileKey(d.url);
+    const known = page.pieces.get(key);
+    if (known) {
+      known.url = wholeUrl(d.url);
+      return;
+    }
+    if (page.pieces.size >= MAX_PIECE_FILES || page.pending > 0) return;
+    if (this.listVideos(page.wc).some((v) => MANIFEST_KINDS.has(v.kind))) return;
+    let total = null;
+    const cr = h['content-range'];
+    if (cr && /\/(\d+)$/.test(cr)) total = Number(cr.match(/\/(\d+)$/)[1]);
+    else if (d.statusCode === 200 && !hasRangeQuery(d.url) && h['content-length']) total = Number(h['content-length']);
+    const f = { key, url: wholeUrl(d.url), ...ctx, order: page.pieces.size, total, info: undefined, duration: null };
+    page.pieces.set(key, f);
+    this.probing(page, () => this.probePiece(page, f));
+  }
+
+  // Like reading(): holds the "unsupported" line back while a file is examined.
+  async probing(page, fn) {
+    const gen = page.generation;
+    page.probing++;
+    try {
+      await fn();
+    } finally {
+      if (page.generation === gen) {
+        page.probing--;
+        this.checkUnsupported(page);
+      }
+    }
+  }
+
+  async probePiece(page, f) {
+    const gen = page.generation;
+    const read = async (start, end) => {
+      const res = await this.request(f.url, { referer: f.referer, range: [start, end] });
+      const cr = res.headers.get('content-range');
+      if (f.total == null && cr && /\/(\d+)$/.test(cr)) f.total = Number(cr.match(/\/(\d+)$/)[1]);
+      if (res.status === 206) return Buffer.from(await res.arrayBuffer());
+      // The server ignored the range and sends the whole file: read only what is needed.
+      const len = Number(res.headers.get('content-length'));
+      if (f.total == null && len) f.total = len;
+      return readUpTo(res, start, end);
+    };
+    let timer;
+    try {
+      // A server that never finishes answering must not hold the page's list back.
+      const timeout = new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('timed out')), PROBE_TIMEOUT)));
+      f.info = await Promise.race([probeMp4(read, () => f.total), timeout]);
+    } catch (e) {
+      f.info = null;
+      console.error('[pieces] could not read', f.url.slice(0, 120), e.message);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (page.generation !== gen || this.pages.get(page.wc.id) !== page) return;
+    f.duration = f.info?.duration ?? null;
+    if (f.info) this.updatePieces(page);
+  }
+
+  // Groups the page's examined files into entries (files of one length play
+  // together: a video-only and an audio-only file become one entry, each video
+  // file one quality) and updates the list, keeping each entry's id.
+  updatePieces(page) {
+    const old = this.listVideos(page.wc).filter((v) => v.kind === 'pieces');
+    const kept = new Set();
+    for (const files of groupFiles([...page.pieces.values()].filter((f) => f.info))) {
+      const entry = piecesEntry(files);
+      const prev = old.find((v) => !kept.has(v) && v.files.some((f) => files.includes(f)));
+      if (prev) {
+        Object.assign(prev, entry, verdict(entry.protection));
+        kept.add(prev);
+      } else {
+        const v = this.addVideo(page, { kind: 'pieces', ...entry, referer: files[0].referer, userAgent: files[0].userAgent });
+        if (v) kept.add(v);
+      }
+    }
+    for (const v of old) if (!kept.has(v)) this.videos.delete(v.id);
+    this.emit('change');
   }
 
   // Parts keep coming but no stream on the page explains them: one entry says
   // so, instead of nothing. Not while a manifest is still being read; gone as
   // soon as a stream is found.
   checkUnsupported(page, url) {
-    if (page.parts < UNKNOWN_PARTS || page.pending > 0 || page.unsupported) return;
+    if (page.parts < UNKNOWN_PARTS || page.pending > 0 || page.probing > 0 || page.unsupported) return;
     if (this.listVideos(page.wc).some((v) => STREAM_KINDS.has(v.kind))) return;
     page.unsupported = this.addVideo(page, { kind: 'unsupported', url: url || page.wc.getURL(), canDownload: false, reason: UNSUPPORTED });
   }
@@ -387,15 +536,7 @@ export class Core extends EventEmitter {
     // Found for a page that has closed or moved on meanwhile.
     if (this.pages.get(page.wc.id) !== page || gen !== page.generation) return null;
     const protection = v.protection || 'none';
-    let canDownload = v.canDownload ?? true;
-    let reason = v.reason || null;
-    if (protection === 'drm') {
-      canDownload = false;
-      reason = 'Protected by DRM. We do not download DRM-protected videos.';
-    } else if (protection === 'encrypted') {
-      canDownload = false;
-      reason = 'The stream is encrypted. This version does not download encrypted streams.';
-    }
+    const { canDownload, reason } = verdict(protection, v.canDownload, v.reason);
     // A stream explains the parts: the "unsupported" line goes.
     if (STREAM_KINDS.has(v.kind) && page.unsupported) {
       this.videos.delete(page.unsupported.id);
@@ -427,6 +568,8 @@ export class Core extends EventEmitter {
     page.childUrls.clear();
     page.parts = 0;
     page.pending = 0;
+    page.pieces.clear();
+    page.probing = 0;
     page.unsupported = null;
     for (const [id, v] of this.videos) if (v.page === page) this.videos.delete(id);
     this.emit('change');
@@ -514,7 +657,10 @@ export class Core extends EventEmitter {
             { name: 'video', parts: () => hlsParts(q.streamUrl, net) },
             ...(q.audioUrl ? [{ name: 'audio', parts: () => hlsParts(q.audioUrl, net) }] : []),
           ]
-        : q.reps.map((r, i) => ({ name: i === 0 ? 'video' : 'audio', parts: async () => r.parts }));
+        : v.kind === 'pieces'
+          ? // Whole files, fetched in ranges; the address the player used last.
+            q.files.map((f, i) => ({ name: i === 0 ? 'video' : 'audio', parts: async () => [{ uri: f.url, whole: true }] }))
+          : q.reps.map((r, i) => ({ name: i === 0 ? 'video' : 'audio', parts: async () => r.parts }));
     const abort = new AbortController();
     dl.abort = abort;
     downloadTracks({

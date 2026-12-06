@@ -102,7 +102,7 @@ function renderBar(s) {
 }
 
 function describe(v) {
-  const parts = [{ hls: 'Stream (HLS)', dash: 'Stream (DASH)', vimeo: 'Stream (Vimeo)' }[v.kind] || 'File'];
+  const parts = [{ hls: 'Stream (HLS)', dash: 'Stream (DASH)', vimeo: 'Stream (Vimeo)', pieces: 'File (via the player)' }[v.kind] || 'File'];
   if (v.qualities && v.qualities.length > 1) parts.push(`${v.qualities.length} qualities`);
   if (v.quality) parts.push(v.quality);
   if (v.duration_s) parts.push(`${Math.round(v.duration_s)} s`);
