@@ -2,6 +2,7 @@
 import { run as address } from './address.test.mjs';
 import { run as mcp } from './mcp.test.mjs';
 import { run as gui } from './gui.test.mjs';
+import { run as nav } from './nav.test.mjs';
 import { run as login } from './login.test.mjs';
 import { run as safety } from './safety.test.mjs';
 import { BUILT_APP } from './fixtures.mjs';
@@ -9,7 +10,7 @@ import { BUILT_APP } from './fixtures.mjs';
 console.log(`Testing ${BUILT_APP ?? 'the app from the source'}`);
 
 let total = 0;
-for (const [name, run] of [['Address bar (no app)', address], ['MCP (agent)', mcp], ['Log in (agent + person)', login], ['Safety', safety], ['Window (person)', gui]]) {
+for (const [name, run] of [['Address bar (no app)', address], ['MCP (agent)', mcp], ['Log in (agent + person)', login], ['Safety', safety], ['Window (person)', gui], ['Window: back, forward, bookmarks', nav]]) {
   console.log(`\n${name}`);
   try {
     total += (await run()).length;

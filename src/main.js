@@ -8,11 +8,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Core } from './core.js';
 import { addressOrSearch } from './address.js';
+import { Bookmarks, isWebUrl } from './bookmarks.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MCP = process.argv.includes('--mcp');
 const SHOW = !MCP || process.argv.includes('--show');
 const TOPBAR = 48;
+const BOOKMARKS_BAR = 28; // shown under the top bar only when something is saved
 const PANEL = 360;
 const ICON = path.join(here, 'icon.png');
 
@@ -117,9 +119,13 @@ app.whenReady().then(async () => {
     view.webContents.on('paint', (_e, _dirty, image) => (lastFrame = image));
   }
   win.contentView.addChildView(view);
+  // The person's bookmarks, in the window's profile folder. The agent (--mcp)
+  // has none: its window shows no star and no bookmarks bar.
+  const bookmarks = MCP ? null : new Bookmarks(path.join(app.getPath('userData'), 'bookmarks.json'));
+  const top = () => TOPBAR + (bookmarks?.list.length ? BOOKMARKS_BAR : 0);
   const layout = () => {
     const [w, h] = win.getContentSize();
-    view.setBounds({ x: 0, y: TOPBAR, width: Math.max(100, w - PANEL), height: Math.max(100, h - TOPBAR) });
+    view.setBounds({ x: 0, y: top(), width: Math.max(100, w - PANEL), height: Math.max(100, h - top()) });
   };
   layout();
   win.on('resize', layout);
@@ -142,9 +148,15 @@ app.whenReady().then(async () => {
     if (e.isMainFrame && !e.isSameDocument) core.reset();
   });
 
+  const history = view.webContents.navigationHistory;
   const state = () => ({
     url: view.webContents.getURL(),
     title: view.webContents.getTitle(),
+    can_go_back: history.canGoBack(),
+    can_go_forward: history.canGoForward(),
+    can_reload: isWebUrl(view.webContents.getURL()) || view.webContents.getURL().startsWith('file:'),
+    bookmarks: bookmarks ? bookmarks.list : null,
+    bookmarked: !!bookmarks?.has(view.webContents.getURL()),
     videos: core.listVideos().map(publicVideo),
     downloads: core.listDownloads().map(publicDownload),
   });
@@ -155,6 +167,30 @@ app.whenReady().then(async () => {
   view.webContents.on('did-navigate', push);
   view.webContents.on('did-navigate-in-page', push);
   view.webContents.on('page-title-updated', push);
+  view.webContents.on('did-stop-loading', push);
+
+  // Back, forward and reload, from the buttons and from the keyboard:
+  // Alt+Left, Alt+Right, F5, Ctrl+R. With the focus in the page they are caught
+  // here, before the page sees them; in the window's own bar, by ui.js.
+  const nav = {
+    back: () => history.canGoBack() && history.goBack(),
+    forward: () => history.canGoForward() && history.goForward(),
+    reload: () => view.webContents.getURL() && view.webContents.reload(),
+  };
+  const shortcut = (e, input) => {
+    if (input.type !== 'keyDown') return;
+    const key = input.key;
+    const only = (mod) => ['alt', 'control', 'shift', 'meta'].every((m) => !!input[m] === (m === mod));
+    const action =
+      only('alt') && key === 'ArrowLeft' ? 'back'
+      : only('alt') && key === 'ArrowRight' ? 'forward'
+      : (only(null) && key === 'F5') || (only('control') && key.toLowerCase() === 'r') ? 'reload'
+      : null;
+    if (!action) return;
+    e.preventDefault();
+    nav[action]();
+  };
+  view.webContents.on('before-input-event', shortcut);
 
   const normalizeUrl = (u) => (/^[a-z]+:/i.test(u) ? u : `https://${u}`);
   const api = {
@@ -232,6 +268,31 @@ app.whenReady().then(async () => {
     }
   });
   ipcMain.handle('state', (e) => (fromUi(e) ? state() : null));
+  for (const action of ['back', 'forward', 'reload']) {
+    ipcMain.handle(action, (e) => {
+      if (fromUi(e)) nav[action]();
+    });
+  }
+  // The star saves the page that is open (never a URL the UI sends).
+  const bookmarksChanged = () => {
+    layout();
+    push();
+  };
+  ipcMain.handle('bookmark-toggle', (e) => {
+    if (!fromUi(e) || !bookmarks) return;
+    bookmarks.toggle(view.webContents.getURL(), view.webContents.getTitle());
+    bookmarksChanged();
+  });
+  // Only saved http(s) pages open from the bookmarks bar.
+  ipcMain.handle('bookmark-open', (e, url) => {
+    if (!fromUi(e) || !bookmarks?.has(url) || !isWebUrl(url)) return;
+    return api.openPage(url).catch((err) => ({ error: err.message }));
+  });
+  ipcMain.handle('bookmark-remove', (e, url) => {
+    if (!fromUi(e) || !bookmarks) return;
+    bookmarks.remove(url);
+    bookmarksChanged();
+  });
 
   await win.loadFile(path.join(here, 'ui', 'index.html'));
   push();

@@ -10,6 +10,56 @@ $('#bar').addEventListener('submit', (e) => {
   window.api.navigate(text);
 });
 
+$('#back').addEventListener('click', () => window.api.back());
+$('#forward').addEventListener('click', () => window.api.forward());
+$('#reload').addEventListener('click', () => window.api.reload());
+$('#star').addEventListener('click', () => window.api.toggleBookmark());
+$('#marks').addEventListener('click', (e) => {
+  const mark = e.target.closest('.mark');
+  if (!mark) return;
+  if (e.target.closest('.x')) window.api.removeBookmark(mark.dataset.url);
+  else window.api.openBookmark(mark.dataset.url);
+});
+
+// Shortcuts with the focus in the window's bar (the page view's are in main.js).
+document.addEventListener('keydown', (e) => {
+  const only = (mod) => ['altKey', 'ctrlKey', 'shiftKey', 'metaKey'].every((m) => e[m] === (m === mod));
+  const action =
+    only('altKey') && e.key === 'ArrowLeft' ? 'back'
+    : only('altKey') && e.key === 'ArrowRight' ? 'forward'
+    : (only(null) && e.key === 'F5') || (only('ctrlKey') && e.key.toLowerCase() === 'r') ? 'reload'
+    : null;
+  if (!action) return;
+  e.preventDefault();
+  window.api[action]();
+});
+
+let shownMarks = null;
+function renderBar(s) {
+  $('#back').disabled = !s.can_go_back;
+  $('#forward').disabled = !s.can_go_forward;
+  $('#reload').disabled = !s.can_reload;
+  // The agent's window (--mcp) has no bookmarks.
+  $('#star').hidden = !s.bookmarks;
+  if (!s.bookmarks) return;
+  $('#star').disabled = !/^https?:/.test(s.url || '');
+  $('#star').setAttribute('aria-pressed', String(s.bookmarked));
+  const label = s.bookmarked ? 'Remove this saved page' : 'Save this page';
+  $('#star').title = label;
+  $('#star').setAttribute('aria-label', label);
+  document.body.classList.toggle('marks-on', s.bookmarks.length > 0);
+  const key = JSON.stringify(s.bookmarks);
+  if (key === shownMarks) return;
+  shownMarks = key;
+  $('#marks').innerHTML = s.bookmarks
+    .map(
+      (b) => `<span class="mark" data-url="${esc(b.url)}">` +
+        `<button type="button" class="open" title="${esc(b.title)}\n${esc(b.url)}">${esc(b.title)}</button>` +
+        `<button type="button" class="x" title="Remove" aria-label="Remove ${esc(b.title)}">×</button></span>`
+    )
+    .join('');
+}
+
 function describe(v) {
   const parts = [v.kind === 'hls' ? 'Stream (HLS)' : v.kind === 'dash' ? 'Stream (DASH)' : 'File'];
   if (v.qualities && v.qualities.length > 1) parts.push(`${v.qualities.length} qualities`);
@@ -20,6 +70,7 @@ function describe(v) {
 }
 
 function render(s) {
+  renderBar(s);
   if (document.activeElement !== $('#url') && s.url && s.url !== 'about:blank') $('#url').value = s.url;
   if (!s.videos.length) {
     $('#list').innerHTML = '<p class="empty">No video found yet. Start playing one on the page.</p>';

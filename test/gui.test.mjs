@@ -17,14 +17,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const proof = path.join(root, '.proof');
 
 // The window's UI and the page view are separate surfaces: capture both and
-// put the page under the top bar, like on screen. The bundled ffmpeg joins
-// them, so this works on every system (the release workflow uses it too).
+// put the page under the top bar (and the bookmarks bar, when it shows), like
+// on screen. The bundled ffmpeg joins them, so this works on every system (the
+// release workflow uses it too).
 export async function windowShot(app, pageUrl, file) {
   const a = path.join(os.tmpdir(), `ui-${process.pid}.png`);
   const b = path.join(os.tmpdir(), `page-${process.pid}.png`);
   await app.ui.screenshot({ path: a, scale: 'css' });
   fs.writeFileSync(b, await captureTarget(app.port, pageUrl));
-  execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', '-i', a, '-i', b, '-filter_complex', 'overlay=0:48', '-frames:v', '1', file]);
+  const top = Math.round(await app.ui.evaluate(() => document.querySelector('#panel').getBoundingClientRect().top));
+  execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', '-i', a, '-i', b, '-filter_complex', `overlay=0:${top}`, '-frames:v', '1', file]);
   fs.rmSync(a);
   fs.rmSync(b);
 }

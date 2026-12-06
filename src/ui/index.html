@@ -6,6 +6,7 @@
   <title>Downloader</title>
   <style>
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     body { margin: 0; font: 14px system-ui, sans-serif; color: #111; background: #fff; height: 100vh; overflow: hidden; }
     #bar { height: 48px; display: flex; gap: 8px; align-items: center; padding: 0 10px; border-bottom: 1px solid #ddd; background: #f6f6f6; }
     #url { flex: 1; height: 32px; padding: 0 10px; border: 1px solid #ccc; border-radius: 6px; font: inherit; }
@@ -22,13 +23,33 @@
     .row { display: flex; gap: 8px; }
     select { height: 32px; border: 1px solid #ccc; border-radius: 6px; padding: 0 6px; font: inherit; background: #fff; }
     .err { color: #a40000; }
+    #bar button.icon { width: 32px; padding: 0; background: none; color: #222; display: grid; place-items: center; flex: none; }
+    #bar button.icon:hover:not(:disabled) { background: #e4e4e4; }
+    #bar button.icon:disabled { color: #bbb; }
+    #bar #url { margin-left: 2px; }
+    #bar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    #star[aria-pressed="true"] svg { fill: currentColor; }
+    #marks { display: none; position: absolute; top: 48px; left: 0; right: 0; height: 28px; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid #ddd; background: #f6f6f6; overflow: hidden; }
+    body.marks-on #marks { display: flex; }
+    body.marks-on #panel { top: 76px; }
+    .mark { display: flex; align-items: center; flex: none; border-radius: 5px; }
+    .mark:hover { background: #e4e4e4; }
+    .mark button { height: 22px; background: none; color: #222; font-size: 12px; border-radius: 5px; }
+    .mark .open { max-width: 180px; padding: 0 4px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mark .x { width: 20px; padding: 0; color: #999; }
+    .mark .x:hover { color: #111; }
   </style>
 </head>
 <body>
   <form id="bar">
+    <button type="button" class="icon" id="back" title="Back (Alt+Left)" aria-label="Back" disabled><svg viewBox="0 0 24 24"><path d="M19 12H5M11 18l-6-6 6-6"/></svg></button>
+    <button type="button" class="icon" id="forward" title="Forward (Alt+Right)" aria-label="Forward" disabled><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    <button type="button" class="icon" id="reload" title="Reload (F5)" aria-label="Reload" disabled><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.5"/><path d="M20 3.5v5h-5"/></svg></button>
     <input id="url" placeholder="Search or enter address" autocomplete="off" spellcheck="false">
+    <button type="button" class="icon" id="star" title="Save this page" aria-label="Save this page" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/></svg></button>
     <button type="submit">Open</button>
   </form>
+  <nav id="marks" aria-label="Saved pages"></nav>
   <aside id="panel">
     <h2>Found videos</h2>
     <div id="list"><p class="empty">Open a page that plays a video.</p></div>
