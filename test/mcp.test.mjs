@@ -57,7 +57,7 @@ export async function run() {
   const site = await serve(fixtures);
   // The separate-audio stream comes from another site that checks the Referer.
   const cdn = await serve(fixtures, { host: 'localhost', requireReferer: site.url });
-  const { client, call } = await connect();
+  const { client, call, tmp } = await connect();
   const results = [];
   const check = (name, fn) => {
     fn();
@@ -120,6 +120,7 @@ export async function run() {
     await client.close();
     site.close();
     cdn.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
   return results;
 }

@@ -55,4 +55,20 @@ Decided 2026-12-06, after the first research round:
 
 Sources: downloadhelper.net/faq, github.com/aclap-dev/vdhcoapp, addons.mozilla.org (VDH 10.7.9.2 .xpi), electronjs.org/docs/latest/api/web-request, v2.tauri.app/reference/webview-versions, developer.apple.com forums 110312, learn.microsoft.com/azure/artifact-signing (quickstart, FAQ), signpath.org, shop.certum.eu.
 
+### 2026-12-06 — Building v0.1 (agent first)
+
+- Watching the network with `session.webRequest.onResponseStarted` finds videos well. A plain file is a `media` request with a `video/*` type. A stream is an `.m3u8` URL or a `mpegurl` type. Video players play the HLS variant playlists too, so they are folded under their master, giving one entry per video.
+- The bundled `ffmpeg-static` 7.0.2 (a static Linux build) crashes with SIGSEGV as soon as it opens an HTTPS URL. Local tests over `http://127.0.0.1` hid this; only a real site showed it. Fix, which is also the better design: the built-in browser fetches every segment itself, with the page's cookies and network stack, and ffmpeg only remuxes local files. This is how Video DownloadHelper does it too.
+- Chromium cancels an app request whose `Referer` header comes from another site ("invalid referrer"). Fix: the request carries the Referer in a marker header, which `onBeforeSendHeaders` turns into a real `Referer`. A test CDN on another site, which checks the Referer, proves it.
+- A hidden Electron window paints once and then stops, so screenshots hang. Fix: in agent mode the browser view renders offscreen (`offscreen: true`) and the last painted frame is kept.
+- Playwright's Electron launcher (`_electron.launch`) hangs on this app, while a minimal app works; the cause is not found. Workaround: start the app with `--remote-debugging-port` and use `chromium.connectOverCDP`. The page view lives in its own browser profile, which Playwright doesn't list, so it is captured through the DevTools `/json/list` endpoint.
+- Real pages tried over MCP: w3schools (a plain MP4, found right away), Wikimedia Commons (found only after the agent took a screenshot and clicked Play; downloaded 480p WebM, 172 s), and the hls.js demo (HLS 1080p, the full 634 s / 466 MB in about a minute).
+
 ## Ideas
+
+- DASH (.mpd) downloads: they are already detected and listed as "not supported yet".
+- Let the agent and the window share one browser profile, so a login done in the window works for the agent.
+- Quality choice instead of always taking the best.
+- Plain AES-128 encrypted HLS (no DRM): decide whether it is legal to support.
+- Live streams: right now only what the playlist holds at that moment is downloaded.
+- Installers for Linux (AppImage/deb), then unsigned Windows and macOS builds; the download page on `downloader.damrtnk.com`.

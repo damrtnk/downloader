@@ -7,7 +7,6 @@ import { app, BrowserWindow, WebContentsView, session, ipcMain } from 'electron'
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Core } from './core.js';
-import { startMcp } from './mcp.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MCP = process.argv.includes('--mcp');
@@ -150,7 +149,7 @@ app.whenReady().then(async () => {
   await win.loadFile(path.join(here, 'ui', 'index.html'));
   push();
 
-  if (MCP) await startMcp(api);
+  if (MCP) await (await import('./mcp.js')).startMcp(api);
 });
 
 app.on('window-all-closed', () => app.quit());
