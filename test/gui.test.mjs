@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
+import ffmpegPath from 'ffmpeg-static';
 import { build, serve, BUILT_APP } from './fixtures.mjs';
 import { probe } from './mcp.test.mjs';
 
@@ -16,20 +17,21 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const proof = path.join(root, '.proof');
 
 // The window's UI and the page view are separate surfaces: capture both and
-// put the page under the top bar, like on screen.
-async function windowShot(app, pageUrl, file) {
+// put the page under the top bar, like on screen. The bundled ffmpeg joins
+// them, so this works on every system (the release workflow uses it too).
+export async function windowShot(app, pageUrl, file) {
   const a = path.join(os.tmpdir(), `ui-${process.pid}.png`);
   const b = path.join(os.tmpdir(), `page-${process.pid}.png`);
   await app.ui.screenshot({ path: a, scale: 'css' });
   fs.writeFileSync(b, await captureTarget(app.port, pageUrl));
-  execFileSync('magick', [a, b, '-geometry', '+0+48', '-composite', file]);
+  execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', '-i', a, '-i', b, '-filter_complex', 'overlay=0:48', '-frames:v', '1', file]);
   fs.rmSync(a);
   fs.rmSync(b);
 }
 
 // The page view lives in its own browser profile, which Playwright does not
 // list, so it is captured straight over the DevTools protocol.
-async function captureTarget(port, urlPrefix) {
+export async function captureTarget(port, urlPrefix) {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const t = targets.find((x) => x.type === 'page' && x.url.startsWith(urlPrefix));
   if (!t) throw new Error(`no page target for ${urlPrefix}`);
@@ -48,7 +50,7 @@ async function captureTarget(port, urlPrefix) {
 
 // Starts the window app with the Chromium debugging port open, and connects
 // Playwright to it over CDP (Playwright's own Electron launcher hangs on this app).
-async function launch(env) {
+export async function launch(env) {
   const port = 9300 + Math.floor(Math.random() * 500);
   const debug = `--remote-debugging-port=${port}`;
   const [command, args] = BUILT_APP ? [BUILT_APP, [debug]] : [path.join(root, 'node_modules/.bin/electron'), [root, debug]];
