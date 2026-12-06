@@ -145,7 +145,8 @@ const TYPES = {
 // requireReferer: like a CDN that only serves its own customers' pages.
 // The login cookie's value is unique per server, so a test can search the
 // app's cookie database for it (it must not be there in plain text).
-// slow: send video files at about 320 KB/s, so downloads take a few seconds.
+// slow: send video files slowly, so downloads take a few seconds: true is about
+// 320 KB/s per connection, a number is the rate in bytes per second per connection.
 export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = false } = {}) {
   const loginCookie = `login-${crypto.randomBytes(12).toString('hex')}`;
   const server = http.createServer((req, res) => {
@@ -180,11 +181,13 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = f
       const type = TYPES[path.extname(file)] || 'application/octet-stream';
       const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
       const stream = (opts) => {
-        const s = fs.createReadStream(file, { ...opts, highWaterMark: 32 * 1024 });
+        const chunk = 16 * 1024;
+        const s = fs.createReadStream(file, { ...opts, highWaterMark: chunk });
         if (slow && /\.(mp4|ts|m4s)$/.test(file)) {
+          const rate = slow === true ? 320 * 1024 : slow;
           s.on('data', () => {
             s.pause();
-            setTimeout(() => s.resume(), 100);
+            setTimeout(() => s.resume(), (1000 * chunk) / rate);
           });
         }
         res.on('close', () => s.destroy());

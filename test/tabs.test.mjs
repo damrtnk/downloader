@@ -2,10 +2,11 @@
 // with two different pages, each listing its own videos; a download started in
 // each tab, both running at the same time; a tab closed while its download
 // runs; the shortcuts; a link that opens a new tab. The test site sends video
-// files slowly (about 320 KB/s), so downloads last a few seconds.
+// slowly (RATE per connection), so the downloads last several seconds and are
+// sampled while they run.
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,13 +21,30 @@ import { processTree } from './safety.test.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shots = path.join(root, '.proof/2.10');
 
+const RATE = 128 * 1024; // bytes per second, per connection
+const STREAM_SECONDS = 12;
+
+// Tab two's stream: one quality, 24 parts of half a second, so its progress
+// moves part by part while it downloads.
+function buildStream(dir) {
+  if (fs.existsSync(path.join(dir, 'ready'))) return;
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', `testsrc2=size=640x360:rate=25:duration=${STREAM_SECONDS}`, '-f', 'lavfi', '-i', `sine=frequency=440:duration=${STREAM_SECONDS}`,
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-force_key_frames', 'expr:gte(t,n_forced*0.5)', '-c:a', 'aac', '-b:a', '96k',
+    '-f', 'hls', '-hls_time', '0.5', '-hls_playlist_type', 'vod', '-hls_segment_filename', path.join(dir, 'p_%d.ts'), path.join(dir, '360.m3u8')], { stdio: 'inherit' });
+  fs.writeFileSync(path.join(dir, 'master.m3u8'), '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360\n360.m3u8\n');
+  fs.writeFileSync(path.join(dir, 'ready'), '');
+}
+
 const ONE = 'Tab one: a video file';
 const TWO = 'Tab two: a video stream';
 const pages = {
   'one.html': `<!DOCTYPE html><title>${ONE}</title><body style="font-family:sans-serif;margin:40px;background:#eef4ff"><h1>${ONE}</h1>` +
     `<video src="../sample.mp4" width="480" muted autoplay controls></video></body>`,
   'two.html': `<!DOCTYPE html><title>${TWO}</title><body style="font-family:sans-serif;margin:40px;background:#fff6e8"><h1>${TWO}</h1>` +
-    `<p>The page loads an HLS stream, like a player would.</p><script>fetch('../hls/master.m3u8').then((r) => r.text());</script></body>`,
+    `<p>The page loads an HLS stream, like a player would.</p><script>fetch('stream/master.m3u8').then((r) => r.text());</script></body>`,
   // A pop-up that opens by itself is refused; a link the person clicks opens a new tab.
   'links.html': `<!DOCTYPE html><title>Links</title><body style="font-family:sans-serif;margin:40px"><h1>Links</h1>` +
     `<p><a id="link" href="new.html" target="_blank" style="font-size:24px">Open in a new tab</a></p>` +
@@ -46,7 +64,8 @@ export async function run() {
   build(fixtures);
   fs.mkdirSync(path.join(fixtures, 'tabs'), { recursive: true });
   for (const [name, html] of Object.entries(pages)) fs.writeFileSync(path.join(fixtures, 'tabs', name), html);
-  const site = await serve(fixtures, { slow: true });
+  buildStream(path.join(fixtures, 'tabs/stream'));
+  const site = await serve(fixtures, { slow: RATE });
   const url = (name) => `${site.url}tabs/${name}`;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'downloader-tabs-'));
   const app = await launch({ DOWNLOADER_DIR: path.join(tmp, 'downloads'), DOWNLOADER_PROFILE: path.join(tmp, 'profile') });
@@ -122,63 +141,125 @@ export async function run() {
     s = await strip();
     check('Ctrl+Shift+Tab switches back to tab one', () => assert.ok(s.tabs[0].active && s.url === url('one.html'), JSON.stringify(s)));
 
-    // A download in each tab, at the same time.
+    // A download in each tab, at the same time. The site sends at RATE per
+    // connection: the file (1.4 MB) takes about 11 s, the stream (24 parts of
+    // about 130 KB, several fetched at once) about 6 s.
+    const t0 = Date.now();
     await ui.click('.item button');
     await until(() => /Downloading/.test(document.querySelector('.item .dl')?.textContent || ''));
     await ui.locator('.tab', { hasText: TWO }).locator('.title').click();
     await panelShows('Stream (HLS)');
     await ui.click('.item button');
-    let both = null;
-    const seen = [];
-    for (const end = Date.now() + 20000; Date.now() < end && !both; ) {
+    await until(() => document.querySelectorAll('.item .dl').length === 1);
+    const [fileDl, streamDl] = (await state()).downloads;
+    const samples = [];
+    const sample = async () => {
       const d = (await state()).downloads;
-      seen.push(d.map((x) => `${x.id} ${x.state} ${Math.round(x.progress * 100)}%`).join(', '));
-      // Both running, and the file midway. (A stream's progress moves a part at a
-      // time; this stream's three parts arrive together at its end.)
-      if (d.length === 2 && d.every((x) => x.state === 'downloading') && d[0].progress > 0) both = d;
-      else await new Promise((r) => setTimeout(r, 100));
-    }
-    check(`both downloads run at the same time (${both?.map((d) => `${d.id} ${Math.round(d.progress * 100)} %, ${d.size_mb} MB`).join('; ')})`, () =>
-      assert.ok(both, seen.join(' | '))
-    );
-    await until(() => !document.querySelector('#others').hidden && /Downloading… [1-9]/.test(document.querySelector('.other .dl')?.textContent || '') && /Downloading/.test(document.querySelector('.item .dl')?.textContent || ''));
-    const two = await ui.evaluate(() => ({ item: document.querySelector('.item .dl').textContent, other: document.querySelector('.other').innerText }));
-    check(`tab two shows its own progress ("${two.item}") and tab one's under "Other downloads" ("${two.other.replace(/\n/g, ' ')}")`, () => assert.ok(true));
-    await windowShot(app, url('two.html'), path.join(shots, 'both-downloading.png'));
+      const f = d.find((x) => x.id === fileDl.id);
+      const st = d.find((x) => x.id === streamDl.id);
+      const x = { t: (Date.now() - t0) / 1000, f: { state: f.state, mb: f.size_mb, p: f.progress }, s: { state: st.state, mb: st.size_mb, p: st.progress } };
+      samples.push(x);
+      return x;
+    };
+    const running = (y) => y.state === 'downloading';
+    const fmt = (x) => `${x.t.toFixed(1)} s: file ${x.f.mb} MB${running(x.f) ? '' : ' ' + x.f.state}, stream ${x.s.mb} MB${running(x.s) ? '' : ' ' + x.s.state}`;
+    // Bytes grow from one sample to the next (sizes are rounded to 0.1 MB, so
+    // the file's exact progress counts too).
+    const grew = (a, b) => b.mb > a.mb || (b.p > a.p && b.state === a.state);
+    const pause = () => new Promise((r) => setTimeout(r, 400));
 
-    // Close tab two (its × in the strip) while its stream is still downloading.
-    const [fileDl, streamDl] = both;
-    const before = (await state()).downloads.find((d) => d.id === streamDl.id);
+    // Sample both until each has grown at least three times while the other was still running.
+    let fileSteps = 0;
+    let streamSteps = 0;
+    let midShot = false;
+    let prev = await sample();
+    for (const end = Date.now() + 30000; Date.now() < end && (fileSteps < 3 || streamSteps < 3); ) {
+      await pause();
+      const x = await sample();
+      const both = running(prev.f) && running(prev.s) && running(x.f) && running(x.s);
+      if (both && grew(prev.f, x.f)) fileSteps++;
+      if (both && grew(prev.s, x.s)) streamSteps++;
+      if (!midShot && both && x.f.mb > 0 && x.s.mb > 0 && fileSteps && streamSteps) {
+        await until(() => !document.querySelector('#others').hidden && /Downloading… [1-9]/.test(document.querySelector('.other .dl')?.textContent || ''));
+        await windowShot(app, url('two.html'), path.join(shots, 'both-downloading.png'));
+        midShot = true;
+      }
+      prev = x;
+    }
+    const overlap = samples.filter((x) => running(x.f) && running(x.s) && x.f.mb > 0 && x.s.mb > 0);
+    console.log(`    sampled every 0.4 s: ${samples.map(fmt).join(' | ')}`);
+    check(`both downloads run at the same time: ${overlap.length} samples with both running and both above 0 MB (first ${overlap[0] && fmt(overlap[0])}; last ${overlap.at(-1) && fmt(overlap.at(-1))})`, () =>
+      assert.ok(overlap.length >= 2, samples.map(fmt).join(' | '))
+    );
+    check(`each grows while the other runs: the file grew in ${fileSteps} sample steps, the stream in ${streamSteps}, both still unfinished`, () =>
+      assert.ok(fileSteps >= 3 && streamSteps >= 3 && midShot, samples.map(fmt).join(' | '))
+    );
+    const two = await ui.evaluate(() => ({ item: document.querySelector('.item .dl').textContent, other: document.querySelector('.other').innerText }));
+    check(`tab two shows its own progress ("${two.item}") and tab one's under "Other downloads" ("${two.other.replace(/\n/g, ' ')}")`, () =>
+      assert.ok(/Downloading/.test(two.item) && /Downloading/.test(two.other), JSON.stringify(two))
+    );
+
+    // Close tab two (its × in the strip) while its stream is still downloading:
+    // the stream keeps growing and finishes.
+    const atClose2 = await sample();
     await ui.locator('.tab', { hasText: TWO }).locator('.close').click();
     await until(() => document.querySelectorAll('.tab').length === 1);
     s = await strip();
-    const after = (await state()).downloads.find((d) => d.id === streamDl.id);
-    check(`× closes tab two while its download runs (${Math.round(before.progress * 100)} % then); tab one is in front again`, () =>
-      assert.ok(before.state === 'downloading' && s.tabs.length === 1 && s.tabs[0].title === ONE && s.tabs[0].active, JSON.stringify({ before, s }))
+    check(`× closes tab two while its stream runs (${fmt(atClose2)}); tab one is in front again`, () =>
+      assert.ok(running(atClose2.s) && s.tabs.length === 1 && s.tabs[0].title === ONE && s.tabs[0].active, JSON.stringify({ atClose2, s }))
     );
     await until((id) => [...document.querySelectorAll('.other')].some((o) => o.dataset.testid === `download-${id}`), streamDl.id);
-    await windowShot(app, url('one.html'), path.join(shots, 'tab-closed-download-goes-on.png'));
-    check(`the closed tab's download goes on, listed under "Other downloads" (${after.state}, ${Math.round(after.progress * 100)} %)`, () =>
-      assert.ok(['downloading', 'done'].includes(after.state), JSON.stringify(after))
+    let after2 = null;
+    for (const end = Date.now() + 30000; Date.now() < end && !after2; ) {
+      await pause();
+      const x = await sample();
+      if (running(x.s) && x.s.mb > atClose2.s.mb + 0.1 && running(x.f)) after2 = x;
+    }
+    if (after2) await windowShot(app, url('one.html'), path.join(shots, 'tab-closed-download-goes-on.png'));
+    check(`the closed tab's stream keeps going, listed under "Other downloads": ${atClose2.s.mb} MB at the close, ${after2?.s.mb} MB at ${after2?.t.toFixed(1)} s, still running`, () =>
+      assert.ok(after2, samples.slice(-10).map(fmt).join(' | '))
     );
 
-    const deadline = Date.now() + 120000;
+    // Close tab one too, the last tab, while its file is still downloading: an
+    // empty tab is left, and the file keeps growing and finishes.
+    const atClose1 = await sample();
+    await ui.locator('.tab', { hasText: ONE }).locator('.close').click();
+    await until(() => document.querySelectorAll('.tab').length === 1 && document.querySelector('.tab .title').textContent === 'New tab');
+    let after1 = null;
+    for (const end = Date.now() + 30000; Date.now() < end && !after1; ) {
+      await pause();
+      const x = await sample();
+      if (running(x.f) && x.f.mb > atClose1.f.mb + 0.1) after1 = x;
+    }
+    await until(() => document.querySelectorAll('.other').length === 2);
+    await ui.screenshot({ path: path.join(shots, 'all-tabs-closed-downloads-go-on.png') });
+    check(`× on tab one, the last tab, while its file runs (${fmt(atClose1)}): an empty tab is left and the file keeps going (${after1 && fmt(after1)})`, () =>
+      assert.ok(running(atClose1.f) && after1, samples.slice(-10).map(fmt).join(' | '))
+    );
+
     let done;
-    while (Date.now() < deadline) {
+    for (const end = Date.now() + 120000; Date.now() < end; ) {
       done = (await state()).downloads;
       if (done.every((d) => d.state !== 'downloading')) break;
       await new Promise((r) => setTimeout(r, 250));
     }
-    check(`both downloads finish (${done.map((d) => `${d.id} ${d.state}`).join(', ')})`, () => assert.ok(done.every((d) => d.state === 'done'), JSON.stringify(done)));
-    await until(() => document.querySelectorAll('.dl.ok').length === 2);
-    await windowShot(app, url('one.html'), path.join(shots, 'both-saved.png'));
-    for (const d of [fileDl, streamDl]) {
+    const at = ((Date.now() - t0) / 1000).toFixed(1);
+    check(`both downloads finish after their tabs closed (${done.map((d) => `${d.id} ${d.state}, ${d.size_mb} MB`).join('; ')}; ${at} s after the first click)`, () =>
+      assert.ok(done.every((d) => d.state === 'done'), JSON.stringify(done))
+    );
+    await until(() => document.querySelectorAll('.other .dl.ok').length === 2);
+    await ui.screenshot({ path: path.join(shots, 'both-saved.png') });
+    for (const [d, seconds] of [[fileDl, DURATION], [streamDl, STREAM_SECONDS]]) {
       const file = done.find((x) => x.id === d.id).file;
       const p = playable(file);
       check(`${d.id === fileDl.id ? "tab one's file" : "tab two's stream"} plays: ${path.basename(file)}, ${p.duration.toFixed(1)} s, ${p.video?.width}x${p.video?.height}, audio ${p.audio}, ffmpeg decodes it with no error`, () =>
-        assert.ok(Math.abs(p.duration - DURATION) < 0.5 && p.video && p.audio && p.errors === '', JSON.stringify(p))
+        assert.ok(Math.abs(p.duration - seconds) < 0.5 && p.video && p.audio && p.errors === '', JSON.stringify(p))
       );
     }
+
+    // Tab one's page again, for the shortcuts below.
+    await open(url('one.html'));
+    await until((t) => document.querySelector('.tab.active .title')?.textContent === t, ONE);
 
     // Ctrl+W closes the tab in front; the last tab leaves an empty one.
     await ui.click('#panel');
@@ -236,7 +317,7 @@ export async function run() {
         assert.ok(renderers.length >= 2 && sandboxed.length === renderers.length && noSandbox.length === 0)
       );
     }
-    const names = ['new-tab', 'tab-two', 'tab-one', 'both-downloading', 'tab-closed-download-goes-on', 'both-saved', 'last-tab-closed', 'link-new-tab'];
+    const names = ['new-tab', 'tab-two', 'tab-one', 'both-downloading', 'tab-closed-download-goes-on', 'all-tabs-closed-downloads-go-on', 'both-saved', 'last-tab-closed', 'link-new-tab'];
     check(`screenshots saved: .proof/2.10/${names.join('.png, ')}.png`, () => assert.ok(names.every((n) => fs.existsSync(path.join(shots, `${n}.png`)))));
   } finally {
     await quit(app);
