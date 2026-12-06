@@ -3,8 +3,8 @@
 ## Now
 
 - Working on: Milestone 2
-- Stopped at: 2.7–2.10 done (search, navigation and bookmarks, encrypted logins, tabs); README picture and text refreshed; 2.3 built up to the step before going public; 2.4 prepared, 2026-12-06. 2.11 done (Vimeo's JSON format, the "not supported yet" line). Big sites asked for before going public (2026-12-06): sweep of 22 public pages, 16 work; tasks 2.12–2.18 added and OK'd (2.16 YouTube decided by me); 2.12–2.15 and 2.18 done.
-- Next: build 2.16 (YouTube), 2.17 (fast lane), in that order; then ask again for the OK to go public, and after it: back up the history (`git bundle`), rewrite it without the Co-Authored-By lines, force push, make the repo public, screenshot the README on GitHub, tick 2.3; run the release workflow by hand, fix until all three runners pass, push tag `v0.1.0` (2.4); then 2.5 (YOUR STEP) and 2.6
+- Stopped at: 2.7–2.10 done (search, navigation and bookmarks, encrypted logins, tabs); README picture and text refreshed; 2.3 built up to the step before going public; 2.4 prepared, 2026-12-06. 2.11 done (Vimeo's JSON format, the "not supported yet" line). Big sites asked for before going public (2026-12-06): sweep of 22 public pages, 16 work; tasks 2.12–2.18 added and OK'd (2.16 YouTube decided by me); 2.12–2.15 and 2.18 done. 2.16 (YouTube) built and proven locally on the stand-in and the real YouTube, waiting for the verifier before it is ticked.
+- Next: the verifier on 2.16, then 2.17 (fast lane); then ask again for the OK to go public, and after it: back up the history (`git bundle`), rewrite it without the Co-Authored-By lines, force push, make the repo public, screenshot the README on GitHub, tick 2.3; run the release workflow by hand, fix until all three runners pass, push tag `v0.1.0` (2.4); then 2.5 (YOUR STEP) and 2.6
 
 ## Format
 
