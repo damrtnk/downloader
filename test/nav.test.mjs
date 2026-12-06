@@ -21,7 +21,8 @@ const page = (title, color) =>
   `document.getElementById('load').textContent = window.loadId = Math.random().toString(36).slice(2, 8);` +
   `document.getElementById('type').textContent = performance.getEntriesByType('navigation')[0].type;</script></body>`;
 
-async function quit(app) {
+// Quits the window app the way the system does (SIGTERM), so it shuts down cleanly.
+export async function quit(app) {
   await app.browser.close().catch(() => {});
   await new Promise((r) => {
     if (app.proc.exitCode !== null) return r();

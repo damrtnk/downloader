@@ -13,6 +13,7 @@
 // Every video is 6 seconds long.
 
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -142,16 +143,19 @@ const TYPES = {
 
 // A tiny static server with Range support (video elements need it).
 // requireReferer: like a CDN that only serves its own customers' pages.
+// The login cookie's value is unique per server, so a test can search the
+// app's cookie database for it (it must not be there in plain text).
 export function serve(dir, { host = '127.0.0.1', requireReferer = null } = {}) {
+  const loginCookie = `login-${crypto.randomBytes(12).toString('hex')}`;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     // A pretend login: visiting /login sets a cookie that lasts an hour.
     if (url.pathname === '/login') {
-      res.writeHead(200, { 'Set-Cookie': 'member=yes; Max-Age=3600; Path=/; HttpOnly', 'Content-Type': 'text/html' });
+      res.writeHead(200, { 'Set-Cookie': `member=${loginCookie}; Max-Age=3600; Path=/; HttpOnly`, 'Content-Type': 'text/html' });
       res.end('<!DOCTYPE html><title>Logged in</title><h1>You are logged in.</h1><p>Close this window.</p>');
       return;
     }
-    if (url.pathname.startsWith('/private/') && !/(^|;\s*)member=yes/.test(req.headers.cookie || '')) {
+    if (url.pathname.startsWith('/private/') && !(req.headers.cookie || '').split(/;\s*/).includes(`member=${loginCookie}`)) {
       res.writeHead(403, { 'Content-Type': 'text/html' }).end('<!DOCTYPE html><title>Members only</title><h1>Log in first.</h1>');
       return;
     }
@@ -185,5 +189,5 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null } = {}) {
       }
     }
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://${host}:${server.address().port}/`, close: () => server.close() })));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://${host}:${server.address().port}/`, loginCookie, close: () => server.close() })));
 }
