@@ -405,3 +405,4 @@ Before the reload after asking for a quality, 1080p failed in 2 of 4 runs (stuck
 - More Linux formats: .rpm, Flatpak.
 - The downloader on the blog's `/projects` (a blog task).
 - YouTube embeds on other sites: the same capture, with the embed's video id on youtube.com/watch.
+- Size and speed (asked by me 2026-12-06, after v0.1.0): a much smaller app (AppImage 142 MB today; unpacked 368 MB, of which the ffmpeg binary is about 77 MB), an app that feels extremely fast (start, page loads, the panel), and faster downloads (more parts at once, YouTube faster than about 10 s per minute of video). A candidate for the next milestone.
