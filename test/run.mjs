@@ -1,4 +1,4 @@
-// npm test: the address bar's decision and the offers rules, the agent path (MCP), then the window path.
+// npm test: the address bar's decision and the offers rules, the agent path (MCP), then the window path, then YouTube's stand-in.
 import { run as address } from './address.test.mjs';
 import { run as offers } from './offers.test.mjs';
 import { run as mcp } from './mcp.test.mjs';
@@ -7,12 +7,13 @@ import { run as nav } from './nav.test.mjs';
 import { run as tabs } from './tabs.test.mjs';
 import { run as login } from './login.test.mjs';
 import { run as safety } from './safety.test.mjs';
+import { run as youtube } from './youtube.test.mjs';
 import { BUILT_APP } from './fixtures.mjs';
 
 console.log(`Testing ${BUILT_APP ?? 'the app from the source'}`);
 
 let total = 0;
-for (const [name, run] of [['Address bar (no app)', address], ['Ads, labels, HLS variants and signed parts (no app)', offers], ['MCP (agent)', mcp], ['Log in (agent + person)', login], ['Safety', safety], ['Window (person)', gui], ['Window: back, forward, bookmarks', nav], ['Window: tabs, several downloads', tabs]]) {
+for (const [name, run] of [['Address bar (no app)', address], ['Ads, labels, HLS variants and signed parts (no app)', offers], ['MCP (agent)', mcp], ['Log in (agent + person)', login], ['Safety', safety], ['Window (person)', gui], ['Window: back, forward, bookmarks', nav], ['Window: tabs, several downloads', tabs], ['YouTube, stand-in (reader, agent + window)', youtube]]) {
   console.log(`\n${name}`);
   try {
     total += (await run()).length;

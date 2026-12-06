@@ -25,13 +25,14 @@ export function probe(file) {
   };
 }
 
-export async function connect(extraEnv = {}) {
+// switches: Chromium switches for the app (default: the ad hosts mapped to this machine).
+export async function connect(extraEnv = {}, switches = [HOST_RULES]) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'downloader-test-'));
   const downloads = path.join(tmp, 'downloads');
   const transport = new StdioClientTransport({
     command: BUILT_APP ?? path.join(root, 'bin/downloader-mcp'),
     // The ad-network host names of the test pages resolve to this machine.
-    args: BUILT_APP ? ['--mcp', HOST_RULES] : [HOST_RULES],
+    args: BUILT_APP ? ['--mcp', ...switches] : switches,
     env: { ...process.env, DOWNLOADER_DIR: downloads, DOWNLOADER_PROFILE: path.join(tmp, 'profile'), ...extraEnv },
     stderr: 'ignore',
   });

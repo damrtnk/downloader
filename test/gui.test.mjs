@@ -116,11 +116,12 @@ export async function waitForPage(port, test, timeout = 20000) {
 
 // Starts the window app with the Chromium debugging port open, and connects
 // Playwright to it over CDP (Playwright's own Electron launcher hangs on this app).
-export async function launch(env) {
+// switches: Chromium switches for the app (default: the ad hosts mapped to this machine).
+export async function launch(env, switches = [HOST_RULES]) {
   const port = 9300 + Math.floor(Math.random() * 500);
   const debug = `--remote-debugging-port=${port}`;
   // The ad-network host names of the test pages resolve to this machine.
-  const [command, args] = BUILT_APP ? [BUILT_APP, [debug, HOST_RULES]] : [path.join(root, 'node_modules/.bin/electron'), [root, debug, HOST_RULES]];
+  const [command, args] = BUILT_APP ? [BUILT_APP, [debug, ...switches]] : [path.join(root, 'node_modules/.bin/electron'), [root, debug, ...switches]];
   const proc = spawn(command, args, {
     env: { ...process.env, ...env },
     stdio: 'ignore',
