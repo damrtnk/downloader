@@ -14,9 +14,9 @@
 //     { … } }` (dark), as opaque hex colors.
 //   - Text colors are named --fg or --fg-*; backgrounds --bg or --bg-*.
 //     Every --fg* is checked on every --bg*.
-//   - A filled surface (a button) is --fill-<x>, its text --on-<x>; they are
-//     checked as a pair, and a rule that paints a --fill-<x> background also
-//     sets color: var(--on-<x>).
+//   - A filled surface (a button) is --fill-<x>, its text --on-<x> (or
+//     --on-<x>-<more>); they are checked as pairs, and a rule that paints a
+//     --fill-<x> background also sets color: var(--on-<x>…).
 //   - `color:` uses only --fg*/--on-* variables; `background:` only --bg* or
 //     --fill-*. Every other color variable (lines, art that is not text) is
 //     free, but no color is written out anywhere else.
@@ -343,7 +343,8 @@ for (const page of landing) {
         if (bad.length) fail(where, `background uses --${bad.join(', --')}, not a background (--bg*, --fill-*)`);
         for (const fill of used.filter((v) => v.startsWith('fill-'))) {
           const on = `on-${fill.slice(5)}`;
-          if (!r.decls.some((x) => x.prop === 'color' && varsIn(x.value).includes(on))) fail(where, `paints --${fill} without color: var(--${on})`);
+          if (!r.decls.some((x) => x.prop === 'color' && varsIn(x.value).some((v) => v === on || v.startsWith(`${on}-`))))
+            fail(where, `paints --${fill} without color: var(--${on}…)`);
         }
       }
     }
@@ -361,14 +362,15 @@ for (const page of landing) {
         if (ratio < AA) fail(page, `${mode}: --${fg} ${colors[fg]} on --${bg} ${colors[bg]} is ${ratio.toFixed(2)}:1, below ${AA}:1`);
       }
     for (const on of Object.keys(colors).filter((k) => k.startsWith('on-'))) {
-      const fill = `fill-${on.slice(3)}`;
-      if (!(fill in colors)) {
+      // --on-<x> and --on-<x>-<more> are text on --fill-<x>.
+      const fill = Object.keys(colors).find((k) => k.startsWith('fill-') && (on === `on-${k.slice(5)}` || on.startsWith(`on-${k.slice(5)}-`)));
+      if (!fill) {
         fail(page, `${mode}: --${on} has no --${fill}`);
         continue;
       }
       pairs++;
       const ratio = contrast(colors[on], colors[fill]);
-      if (ratio < AA) fail(page, `${mode}: --${on} on --${fill} is ${ratio.toFixed(2)}:1, below ${AA}:1`);
+      if (ratio < AA) fail(page, `${mode}: --${on} ${colors[on]} on --${fill} ${colors[fill]} is ${ratio.toFixed(2)}:1, below ${AA}:1`);
     }
   }
   if (problems.length === before) ok(`${page}: ${pairs} text/background pairs at ${AA}:1 or more (${Object.keys(modes).join(' and ')})`);
