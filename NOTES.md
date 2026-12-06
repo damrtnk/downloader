@@ -11,6 +11,12 @@ The most useful and best video downloader on the internet, within the law.
 
 Decided 2026-12-05 (blog `docs/PLAN.md`, "Later milestones"; `~/Projects/damrtnk/CLAUDE.md`).
 
+Decided 2026-12-06, after the first research round:
+
+- Built with Electron.
+- Linux first. Windows and macOS builds are still offered, but unsigned. We pay for nothing, so no Apple Developer Program and no paid certificates.
+- Agent first: an MCP server is the main way to use the app, so an AI agent can open a page, see the videos it found and download them. The window for humans comes second.
+
 ## What I learned
 
 <!-- - YYYY-MM-DD — lesson -->
