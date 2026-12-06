@@ -3,8 +3,8 @@
 ## Now
 
 - Working on: Milestone 2
-- Stopped at: 2.3 built up to the step before going public (LICENSE, README, history scan empty, preview in `.proof/2.3/readme-preview.png`), 2026-12-06. Waiting for the OK to make the repo public.
-- Next: 2.3 README and the history scan (stops before the repo goes public; asks together about the first release in 2.4), then 2.4, 2.5 (YOUR STEP), 2.6
+- Stopped at: 2.3 built and verified up to the step before going public (LICENSE, README, history scan empty, preview in `.proof/2.3/readme-preview.png`); 2.4 prepared (workflow and smoke test pass locally, nothing run on GitHub), 2026-12-06. Waiting for my OK to make the repo public and publish v0.1.0.
+- Next: after the OK: make the repo public, screenshot the README on GitHub, tick 2.3; run the workflow by hand, fix until all three runners pass, push tag `v0.1.0` (2.4); then 2.5 (YOUR STEP) and 2.6
 
 ## Format
 
