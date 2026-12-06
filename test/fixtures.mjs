@@ -24,6 +24,9 @@
 //   embedded/drm/      an MPD marked as Widevine DRM in the page's HTML (must be refused)
 //   embedded/bili/     a Bilibili-style page: window.__playinfo__ holds a `dash` object with
 //                      720p, 360p and audio; the player fetches 360p and audio in Range pieces
+//   embedded/threads/  Threads style: the page's HTML carries an MPD (720p, 360p, audio) and a
+//                      <video> plays v720.mp4 with another query, which the CDN answers with
+//                      a progressive file with sound: one video reached two ways
 //   offers/            a main video with sound, 5 ad videos from ad-network host names
 //                      (mapped to this server, see HOST_RULES) and 3 short muted previews
 //   audioonly/         an HLS stream with 720p, 360p and an audio-only variant
@@ -59,7 +62,7 @@ const ENC = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '
 const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 
 // Bump when the site changes, so an old built copy is rebuilt.
-const VERSION = '2.18';
+const VERSION = '2.15';
 
 // Ad-network host names the test pages use, all mapped to this machine by
 // Chromium's --host-resolver-rules, so no request leaves it.
@@ -460,12 +463,15 @@ function buildConsent(dir) {
 // 2.18: streams named only in the page's data. Reuses 2.12's fragmented files.
 function buildEmbedded(dir) {
   const d = (p) => path.join(dir, 'embedded', p);
-  for (const sub of ['meta', 'inline', 'drm', 'bili']) fs.mkdirSync(d(sub), { recursive: true });
+  for (const sub of ['meta', 'inline', 'drm', 'bili', 'threads']) fs.mkdirSync(d(sub), { recursive: true });
   const src = (f) => path.join(dir, 'pieces/fb', f);
   for (const f of ['v720.mp4', 'v360.mp4', 'audio.mp4']) fs.copyFileSync(src(f), d(`meta/${f}`));
   fs.copyFileSync(src('v720.mp4'), d('bili/12345-1-30064.m4s'));
   fs.copyFileSync(src('v360.mp4'), d('bili/12345-1-30016.m4s'));
   fs.copyFileSync(src('audio.mp4'), d('bili/12345-1-30216.m4s'));
+  for (const f of ['v720.mp4', 'v360.mp4', 'audio.mp4']) fs.copyFileSync(src(f), d(`threads/${f}`));
+  // What Threads' CDN sends for the same path with the progressive query: picture and sound in one file.
+  ff([...SRC_V('1280x720'), ...SRC_A, ...ENC, '-movflags', '+faststart', d('threads/progressive.mp4')]);
   const size = (p) => fs.statSync(d(p)).size;
   // Like Facebook's: one file per track (SegmentBase), addresses in BaseURL.
   const mpd = (base, protection = '') => `<?xml version="1.0" encoding="UTF-8"?>
@@ -500,6 +506,15 @@ function buildEmbedded(dir) {
   fs.writeFileSync(d('inline/index.html'), inline('Embedded MPD in HTML', jsonEscaped(mpd('../meta/'))));
   const widevine = '<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed" value="Widevine"/>';
   fs.writeFileSync(d('drm/index.html'), inline('Embedded MPD with DRM', jsonEscaped(mpd('../meta/', widevine))));
+  // (d) Threads: the MPD in the page's data, and the plain file the <video> plays at its 720p path.
+  fs.writeFileSync(
+    d('threads/index.html'),
+    `<!DOCTYPE html><html><head><title>Threads-style post</title></head><body style="font-family:sans-serif">
+<h1>Threads-style post</h1><p>The page's data names 720p, 360p and the audio in an MPD; the player plays the 720p path as one progressive file.</p>
+<script type="application/json">{"require":[["PostPage",{"media":{"video_dash_manifest":${jsonEscaped(mpd(''))},"has_audio":true}}]]}</script>
+<video src="v720.mp4?_nc_vs=progressive" autoplay muted playsinline width="640" height="360"></video>
+</body></html>`
+  );
   // (c) Bilibili: window.__playinfo__ with its `dash` object; the player fetches 360p and the audio.
   const track = (id, file, w, h, bw, codecs) => ({ id, baseUrl: new URL(file, 'http://x/embedded/bili/').pathname, base_url: new URL(file, 'http://x/embedded/bili/').pathname, backupUrl: null, bandwidth: bw, mimeType: w ? 'video/mp4' : 'audio/mp4', codecs, width: w, height: h, SegmentBase: { Initialization: '0-999', indexRange: '1000-1999' }, codecid: 7 });
   const playinfo = {
@@ -582,6 +597,8 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = f
     let p = path.join(dir, decodeURIComponent(url.pathname));
     // Vimeo-style parts: <track dir>/segment.m4s?sid=<n>&st=<video|audio> is <st>-<n>.m4s.
     let typeOverride = null;
+    // Threads style: the same path with the progressive query is the file with picture and sound.
+    if (url.pathname.startsWith('/embedded/threads/') && url.searchParams.get('_nc_vs') === 'progressive') p = path.join(path.dirname(p), 'progressive.mp4');
     if (url.pathname.endsWith('/segment.m4s') && url.searchParams.get('sid')) {
       const st = url.searchParams.get('st') === 'audio' ? 'audio' : 'video';
       p = path.join(path.dirname(p), `${st}-${Number(url.searchParams.get('sid'))}.m4s`);

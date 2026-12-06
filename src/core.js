@@ -752,10 +752,30 @@ export class Core extends EventEmitter {
     } finally {
       page.scanning = false;
     }
+    this.foldPlain(page);
     const order = this.listVideos(page.wc).map((v) => `${v.id}:${Math.round(v.duration || 0)}`).join();
     if (order !== page.order) {
       page.order = order;
       this.emit('change');
+    }
+  }
+
+  // One video reached two ways: the plain file a <video> element plays, and a
+  // track of a manifest (Threads: its page carries an MPD whose 720p file has
+  // the same address path as the file that plays; the query differs). Same
+  // path and the same length (within half a second, once the element has read
+  // the file's length): the plain file goes, the manifest's entry stays (every
+  // quality, and the audio) and is matched to that element from then on.
+  foldPlain(page) {
+    const videos = this.listVideos(page.wc); // ranking fills in the plain files' lengths
+    const manifests = videos.filter((v) => v.paths?.size && v.canDownload && v.duration);
+    if (!manifests.length) return;
+    for (const f of videos) {
+      if (f.kind !== 'file' || !f.duration) continue;
+      const into = manifests.find((s) => s.paths.has(new URL(f.url).pathname) && Math.abs(s.duration - f.duration) <= 0.5);
+      if (!into) continue;
+      (into.playedAs ??= new Set()).add(f.url);
+      this.videos.delete(f.id);
     }
   }
 
@@ -772,6 +792,8 @@ export class Core extends EventEmitter {
     const element = new Map();
     for (const v of videos) {
       let m = v.kind === 'file' ? byUrl.get(v.url) : null;
+      // A manifest's entry that a plain file was folded into (foldPlain): that file's element.
+      for (const u of v.playedAs || []) m ||= byUrl.get(u);
       if (!m && v.kind !== 'file') {
         const fits = streams.filter((x) => (v.kind === 'unsupported' ? x.src : sameLength(x.duration, v.duration)));
         m = fits.sort(better)[0];

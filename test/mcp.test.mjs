@@ -226,7 +226,14 @@ export async function run() {
     }
     const edrm = (await call('open_page', { url: `${site.url}embedded/drm/`, wait_seconds: 3 })).data.videos;
     check(`an MPD in the page marked as DRM is refused: "${edrm[0]?.reason}"`, () => assert.ok(edrm.length === 1 && !edrm[0].can_download && /DRM/.test(edrm[0].reason)));
+    // 2.15: one video reached two ways (the plain file that plays, and the MPD's
+    // track at the same path, Threads style) is one entry: the MPD's, with every quality.
+    const th = (await call('open_page', { url: `${site.url}embedded/threads/`, wait_seconds: 4 })).data.videos;
+    check(`(d) Threads style: the plain file and the MPD's track at its path are one entry (${desc(th)})`, () =>
+      assert.ok(th.length === 1 && th[0].kind === 'dash' && th[0].main && th[0].can_download && th[0].qualities.join() === '720p,360p')
+    );
     for (const [label, sub, quality, expectHeight] of [
+      ['(d) Threads style, asked for 360p', 'threads', '360p', 360],
       ['(a) MPD in JSON, best quality', 'meta', undefined, 720],
       ['(a) MPD in JSON, asked for 360p', 'meta', '360p', 360],
       ['(c) Bilibili dash, best quality', 'bili', undefined, 720],
