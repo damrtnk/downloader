@@ -3,8 +3,8 @@
 ## Now
 
 - Working on: Milestone 2
-- Stopped at: milestone 2 planned, 2026-12-06
-- Next: `/finish-milestone` in a fresh session. It stops for me at the pick of the look (2.2), before going public and the first release (2.3, 2.4) and at YOUR STEP (2.5)
+- Stopped at: 2.1 done, 2026-12-06
+- Next: 2.2 the landing page (stops for my pick of the look), then 2.3–2.5 (stops before going public, the first release and at YOUR STEP)
 
 ## Format
 
@@ -57,13 +57,13 @@ Checked 2026-12-06 (research in `NOTES.md`, "Research for milestone 2"): git cle
 
 Decided 2026-12-06 (planning): fully open source, the repo goes public. The README on GitHub is the main landing page; the site is a landing page in the spirit of ghostty.org, which I like, never a copy of it. The commits keep the author name "david". Linux gets both an AppImage and a .deb. A new recipe for desktop releases is OK (2.6).
 
-- [ ] 2.1 Linux builds, tested as installed
+- [x] 2.1 Linux builds, tested as installed (2026-12-06: AppImage 141.8 MB, .deb 121.1 MB; 40 checks pass against the AppImage)
   - What: electron-builder packs the app as "Downloader" into `downloader-linux-x64.AppImage` and `downloader-linux-x64.deb`. Icon: the brand's purple square (`#4B2A85`) with a white down arrow. The bundled ffmpeg works inside the package, with its license file next to it. The installed app runs as an MCP server with `--mcp`. No auto-update, and nothing phones home.
   - Done when: `npm run dist` prints the two files and their sizes. `npm test` passes against the built AppImage instead of the source: MCP downloads of an MP4, an HLS and a DASH video play (ffprobe); the login, safety (sandbox on) and window tests pass. A screenshot shows the AppImage's window and its icon.
 - [ ] 2.2 The landing page: pick a look, local
   - What: a static page in `site/`: plain HTML, CSS and at most a little JavaScript of its own, nothing loaded from another site. US English in my voice (`~/Projects/damrtnk/brand/voice.md`). The page has: what the app does, in one line; download buttons for Linux (AppImage, .deb), Windows and macOS (Apple Silicon); the install steps for each system, including how to open an unsigned app; how to add the app to an agent (the `claude mcp add` command for each system); what it won't do (no DRM circumvention, no piracy links); the source on GitHub and the MIT license. First Claude makes at least 5 looks, each with this real content, in the spirit of ghostty.org but none a copy of it: no text, art, animation or layout taken over. Each look says which idea it takes from ghostty.org and what is its own. Claude iterates every look through several rounds of screenshots and self-critique before I see them. I pick one from the screenshots (a stop: later tasks build on it). The other looks are deleted, and only the picked one is refined. `site/wrangler.jsonc` claims `downloader.damrtnk.com` (recipe `cloudflare-static-site.md`).
   - Done when: screenshots of each look at 390 and 1280 px, light and dark if the look has both, are in `.proof/2.2/`; after my pick only that look is left in `site/`. `npm test` in `site/` passes. It checks that every download link is a `releases/latest/download/` link with exactly the file names the builds produce, that nothing loads from another site, and the contrast. `npx wrangler dev` serves the page.
-  - Note from 2.1: the AppImage refuses to start without Chromium's sandbox, so it won't run on Ubuntu 24.04 and later (their AppArmor rule blocks the sandbox for AppImages); the install steps send Ubuntu users to the .deb. MCP commands: `claude mcp add downloader -- /path/to/downloader-linux-x64.AppImage --mcp`; after the .deb: `claude mcp add downloader -- downloader --mcp`.
+  - Note from 2.1: the AppImage refuses to start without Chromium's sandbox, so it won't run on Ubuntu 24.04 and later (their AppArmor rule blocks the sandbox for AppImages); the install steps send Ubuntu users to the .deb (decided by me 2026-12-06: keep the sandbox, no start without it). MCP commands: `claude mcp add downloader -- /path/to/downloader-linux-x64.AppImage --mcp`; after the .deb: `claude mcp add downloader -- downloader --mcp`.
 - [ ] 2.3 Ready to go public, the README as the main landing page
   - What: a LICENSE file (MIT). The README is the main landing page, in my voice: what the app does in one line, a screenshot of the window, the download links (the same `releases/latest/download/` links as the site), the install steps, using it from an agent over MCP, the lines it won't cross, running from source, and a link to the site. A check of the whole history for secrets and personal data. Then the repo goes public (**hard to undo**, asked again first: anyone can read the code and the whole history, and making it private later doesn't remove copies).
   - Done when: a scan of every commit finds no keys, tokens or personal data (the command and its empty output go into `NOTES.md`); `gh repo view` shows `PUBLIC`; a screenshot of github.com/damrtnk/downloader shows the README with its screenshot and links.
