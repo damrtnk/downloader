@@ -152,6 +152,14 @@ Sources: electron.build (multi-platform-build, code-signing-mac, appimage), gith
 - Local tools for checking workflows without running them: actionlint 1.7.12 and shellcheck 0.12.0, downloaded from their GitHub releases into the session scratchpad (`actionlint -shellcheck <path>`); it caught `echo "$out" | grep -q` (a race under pipefail; use `grep -q … <<<"$out"`).
 - What stays unproven until the first run on GitHub is listed in `docs/PLAN.md`, "Note from 2.4 prep".
 
+### 2026-12-06 — Task 2.7 (search from the address bar)
+
+- `src/address.js`, `addressOrSearch()`: a scheme means an address as typed (`https:`, `file:`, `about:`, `data:` even with spaces; any other `word:` only without spaces, so `note: buy milk` is a search); any space means search; `localhost`, IPv4 and `[IPv6]` (with or without a port) get `http://`; a name with a dot and a letter TLD gets `https://`; the rest is a DuckDuckGo search (`https://duckduckgo.com/?q=`, spaces as `+`). The old `/^[a-z]+:/` test took `localhost:8642` for a scheme and loaded it as is, so typed `localhost:<port>` never worked before; the new rule skips a "scheme" followed by a digit. `node.js` or `index.html` still count as addresses (no list of real TLDs; LAB).
+- Only the window's address bar searches (the `navigate` IPC). MCP `open_page` and `show_window` keep `normalizeUrl` (agents pass addresses).
+- After Enter the bar loses focus, like a browser: the UI only rewrites the bar when it isn't focused, so before this the searched words stayed in the bar after clicking a result.
+- Window test without the internet: a raw DevTools session on the page view (`pageSession()` in `test/gui.test.mjs`; Playwright doesn't list the view's profile) runs `Fetch.enable` for `https://duckduckgo.com/*` and `https://example.org/*` and answers those requests with stand-in pages. The session and the interception survive the cross-site navigations in the same view. Wait for the new document before reading it: `/json/list` already shows the new URL while the old page is still there, so a read right after can hit the old document (one flaky run; `waitFor()` fixed it).
+- Real DuckDuckGo in the Electron view: no consent wall, results render (10 for `nasa launch video`), result links are `a[data-testid="result-title-a"]` and open in the same view. The first result was YouTube, which shows its own cookie wall in the view (in Czechia); the panel finds nothing until the video plays. `test/search-real.mjs` is the one check that needs the internet.
+
 ## Ideas
 
 - Plain AES-128 encrypted HLS (no DRM): decide whether it is legal to support.

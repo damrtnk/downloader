@@ -3,8 +3,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 $('#bar').addEventListener('submit', (e) => {
   e.preventDefault();
-  const url = $('#url').value.trim();
-  if (url) window.api.navigate(url);
+  const text = $('#url').value.trim();
+  if (!text) return;
+  // Like a browser: the focus leaves the bar, so it shows the page's address once it opens.
+  $('#url').blur();
+  window.api.navigate(text);
 });
 
 function describe(v) {

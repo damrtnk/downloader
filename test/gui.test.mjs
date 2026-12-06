@@ -88,6 +88,15 @@ export async function pageSession(port, urlPrefix) {
         await new Promise((r) => setTimeout(r, 250));
       }
     },
+    // Waits until an expression in the page is truthy; returns its value.
+    async waitFor(expression, timeout = 15000) {
+      for (const end = Date.now() + timeout; Date.now() < end; ) {
+        const v = await this.evaluate(expression);
+        if (v) return v;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      throw new Error(`timed out waiting for ${expression}`);
+    },
     close: () => ws.close(),
   };
 }
@@ -207,13 +216,13 @@ export async function run() {
     check(`the address bar's placeholder says "${placeholder}"`, () => assert.equal(placeholder, 'Search or enter address'));
     await type('nasa launch video');
     const results = await waitForPage(app.port, (u) => u.startsWith('https://duckduckgo.com/'));
-    const shown = await pageSes.evaluate("document.querySelector('#q')?.textContent");
+    const shown = await pageSes.waitFor("document.querySelector('#q')?.textContent");
     check(`"nasa launch video" + Enter opens ${results} (results for "${shown}")`, () =>
-      assert.ok(results === 'https://duckduckgo.com/?q=nasa+launch+video' && shown === 'nasa launch video')
+      assert.ok(results === 'https://duckduckgo.com/?q=nasa+launch+video' && shown === 'nasa launch video', `${results}, "${shown}"`)
     );
     await windowShot(app, results, path.join(shots, 'search-results.png'));
 
-    await pageSes.evaluate("document.querySelector('a.result').click(), true");
+    await pageSes.waitFor("document.querySelector('a.result') && (document.querySelector('a.result').click(), true)");
     const opened = await waitForPage(app.port, (u) => u.startsWith(site.url));
     await page.waitForFunction(() => document.querySelectorAll('.item').length === 8, null, { timeout: 15000 });
     check(`clicking a result opens that page (${opened}) and its 8 videos are listed`, () => assert.equal(opened, `${site.url}?from=search`));
