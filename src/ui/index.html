@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
   <meta name="color-scheme" content="light dark">
   <title>Downloader</title>
   <style>
@@ -34,6 +34,7 @@
       --err: #a40000;
       --icon: #222222;
       --icon-off: #bbbbbb;
+      --thumb: #e9e9ec;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -61,6 +62,7 @@
         --err: #f87171;
         --icon: #d4d4d8;
         --icon-off: #55555d;
+        --thumb: #1c1c20;
       }
     }
     * { box-sizing: border-box; }
@@ -76,11 +78,41 @@
     h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 4px 0 10px; }
     .empty, .unsupported { color: var(--faint); }
     .unsupported { margin: 0 0 10px; }
-    .item { background: var(--card); border: 1px solid var(--card-line); border-radius: 8px; padding: 10px; margin-bottom: 10px; }
-    .meta { color: var(--muted); font-size: 12px; margin: 4px 0 8px; word-break: break-all; }
-    .why { color: var(--err); font-size: 12px; margin-bottom: 8px; }
-    .dl { font-size: 12px; margin-top: 6px; }
+    /* A found video: a card with its picture, name, format and a big Download button. */
+    .item { background: var(--card); border: 1px solid var(--card-line); border-radius: 10px; padding: 10px; margin-bottom: 10px; }
+    .item .top { display: flex; gap: 10px; }
+    .thumb { position: relative; flex: none; width: 128px; height: 72px; border-radius: 6px; overflow: hidden; background: var(--thumb); }
+    .thumb .shot { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .thumb .ph { display: grid; place-items: center; height: 100%; color: var(--faint); }
+    .thumb .ph svg { width: 26px; height: 26px; fill: currentColor; opacity: .7; }
+    .thumb .site { position: absolute; left: 4px; bottom: 4px; width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; background: rgba(0, 0, 0, .62); overflow: hidden; }
+    .thumb .site img { width: 14px; height: 14px; object-fit: contain; }
+    .thumb .site svg { width: 13px; height: 13px; fill: none; stroke: #fff; stroke-width: 1.8; }
+    .thumb .site b { color: #fff; font-size: 11px; font-weight: 700; line-height: 1; }
+    .thumb .len { position: absolute; right: 4px; bottom: 4px; padding: 2px 5px; border-radius: 4px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 11px; font-weight: 600; line-height: 14px; font-variant-numeric: tabular-nums; }
+    .info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .name { font-size: 13px; font-weight: 600; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+    .name .ext, .rename .ext { color: var(--muted); font-weight: 400; }
+    .rename { display: flex; align-items: center; gap: 3px; font-size: 13px; }
+    .rename input { flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--ink); border-radius: 5px; font: 600 13px system-ui, sans-serif; color: var(--text); background: var(--input); outline: none; }
+    .meta { color: var(--muted); font-size: 12px; margin: 4px 0 0; overflow-wrap: anywhere; }
+    .why { color: var(--err); font-size: 12px; margin-top: 8px; }
+    .actions { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+    .actions button.icon.edit { height: 34px; width: 34px; border: 1px solid var(--input-line); background: var(--input); }
+    .actions button.icon.edit:hover:not(:disabled) { background: var(--hover); }
+    .actions button.icon.edit svg { width: 16px; height: 16px; }
+    .fmt { flex: none; display: flex; align-items: center; height: 34px; padding-left: 7px; border: 1px solid var(--input-line); border-radius: 6px; background: var(--input); }
+    .fmt .tag { font: 600 11px ui-monospace, monospace; color: var(--muted); letter-spacing: .02em; }
+    .fmt select { height: 32px; border: 0; background: transparent; padding: 0 4px 0 6px; cursor: pointer; }
+    .fmt select:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+    .fmt .q { padding: 0 9px 0 7px; font-size: 13px; }
+    .fmt.only { padding-right: 7px; }
+    button.download { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; }
+    button.download svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+    .dl { font-size: 12px; margin-top: 8px; overflow-wrap: anywhere; }
     .dl.wait { color: var(--muted); }
+    .dl .bar { height: 4px; margin-bottom: 5px; border-radius: 2px; background: var(--soft); overflow: hidden; }
+    .dl .bar i { display: block; height: 100%; border-radius: 2px; background: var(--ink); transition: width .2s; }
     .ok { color: var(--ok); }
     .row { display: flex; gap: 8px; }
     select { height: 32px; border: 1px solid var(--input-line); border-radius: 6px; padding: 0 6px; font: inherit; color: var(--text); background: var(--input); }
@@ -127,7 +159,7 @@
     .other { font-size: 12px; padding: 6px 0; border-top: 1px solid var(--card-line); }
     .other .name { color: var(--text); word-break: break-all; }
 
-    /* The bottom bar of the panel: icon buttons (Settings now; more come later). */
+    /* The bottom bar of the panel: Settings on the left; the download folder and "clear the list" on the right. */
     #panel-foot { flex: none; height: 44px; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-top: 1px solid var(--line); background: var(--bar); }
     #panel-foot .spacer { flex: 1; }
     #panel-foot button.icon[aria-pressed="true"] { background: var(--hover); }
@@ -238,6 +270,8 @@
     <footer id="panel-foot">
       <button type="button" class="icon" id="open-settings" title="Settings" aria-label="Settings" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M21.1 10.6v2.8l-2.5.3-.8 1.9 1.6 2-2 2-2-1.6-1.9.8-.3 2.5h-2.8l-.3-2.5-1.9-.8-2 1.6-2-2 1.6-2-.8-1.9-2.5-.3v-2.8l2.5-.3.8-1.9-1.6-2 2-2 2 1.6 1.9-.8.3-2.5h2.8l.3 2.5 1.9.8 2-1.6 2 2-1.6 2 .8 1.9z"/><circle cx="12" cy="12" r="3"/></svg></button>
       <span class="spacer"></span>
+      <button type="button" class="icon" id="open-folder" title="Open the download folder" aria-label="Open the download folder"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></button>
+      <button type="button" class="icon" id="clear-list" title="Clear the list (the files stay on disk)" aria-label="Clear the list" disabled><svg viewBox="0 0 24 24"><path d="M4.5 7h15M10 7V4.5h4V7M6.5 7l1 12.5h9l1-12.5M10.5 11v5M13.5 11v5"/></svg></button>
     </footer>
   </aside>
   <script src="ui.js"></script>

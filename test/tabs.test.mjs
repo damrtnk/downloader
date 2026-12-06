@@ -145,11 +145,11 @@ export async function run() {
     // connection: the file (1.4 MB) takes about 11 s, the stream (24 parts of
     // about 130 KB, several fetched at once) about 6 s.
     const t0 = Date.now();
-    await ui.click('.item button');
+    await ui.click('.item button.download');
     await until(() => /Downloading/.test(document.querySelector('.item .dl')?.textContent || ''));
     await ui.locator('.tab', { hasText: TWO }).locator('.title').click();
     await panelShows('Stream (HLS)');
-    await ui.click('.item button');
+    await ui.click('.item button.download');
     await until(() => document.querySelectorAll('.item .dl').length === 1);
     const [fileDl, streamDl] = (await state()).downloads;
     const samples = [];

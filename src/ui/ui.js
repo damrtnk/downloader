@@ -125,7 +125,7 @@ const dlLine = (d) =>
       ? `<div class="dl err">Failed: ${esc(d.error)}</div>`
       : d.state === 'queued'
         ? '<div class="dl wait">Waiting: starts when another download ends</div>'
-        : `<div class="dl">Downloading… ${Math.round(d.progress * 100)} % (${d.size_mb} MB)</div>`;
+        : `<div class="dl"><div class="bar"><i style="width:${Math.round(d.progress * 100)}%"></i></div>Downloading… ${Math.round(d.progress * 100)} % (${d.size_mb} MB)</div>`;
 
 // Rewrites a part of the panel only when it changed, so a click is never lost
 // to a refresh while other downloads report progress.
@@ -137,18 +137,104 @@ function setHtml(el, html) {
   return true;
 }
 
+// --- The cards ---
+// Pictures come by id, once each (the state only says whether there is one).
+const thumbs = new Map(); // video id -> data: URL
+const icons = new Map(); // site -> data: URL
+const asking = new Set();
+let last = null; // the last state, to render again when a picture arrives
+function picture(map, key, fetch) {
+  if (map.has(key) || asking.has(key)) return map.get(key);
+  asking.add(key);
+  fetch(key).then((url) => {
+    asking.delete(key);
+    if (!url) return;
+    map.set(key, url);
+    if (last) render(last);
+  });
+  return undefined;
+}
+
+// Names the person gave before downloading (video id -> name, no extension),
+// and the card whose name is being edited.
+const names = new Map();
+let editing = null; // { id, draft, start, end }
+
+// "0:06", "12:34", "1:02:03".
+function clock(s) {
+  if (!s) return '';
+  const t = Math.round(s);
+  const hms = [Math.floor(t / 3600), Math.floor((t % 3600) / 60), t % 60];
+  return hms[0] ? `${hms[0]}:${String(hms[1]).padStart(2, '0')}:${String(hms[2]).padStart(2, '0')}` : `${hms[1]}:${String(hms[2]).padStart(2, '0')}`;
+}
+
+const siteOf = (url) => {
+  try {
+    const u = new URL(url);
+    return /^https?:$/.test(u.protocol) ? u.hostname.replace(/^www\./, '') : '';
+  } catch {
+    return '';
+  }
+};
+
+// The quality picked on a card (its menu), else the one it starts on.
+const picked = (v) => document.querySelector(`select[data-q="${CSS.escape(v.id)}"]`)?.value || v.default_quality || v.quality;
+// The name the file gets, without the extension: the person's, else the
+// default one, which carries the quality when another than the default is picked.
+function fileBase(v) {
+  return names.has(v.id) ? names.get(v.id) : defaultBase(v);
+}
+function defaultBase(v) {
+  const q = picked(v);
+  return v.qualities && v.qualities.length > 1 && q && v.default_quality && q !== v.default_quality ? `${v.name} ${q}` : v.name;
+}
+
+const PENCIL = '<svg viewBox="0 0 24 24"><path d="M14.5 5.5l4 4M4 20l1-5L15.5 4.5a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2L9 19z"/></svg>';
+const ARROW = '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>';
+const PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
+const GLOBE = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.5 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.5-3.5-8.5s1-5.9 3.5-8.5z"/></svg>';
+// A site with no icon of its own: its first letter; an address with no name (an IP, localhost): a globe.
+const badge = (site) => (/^[\d.]+$|^\[|^localhost$/.test(site) ? GLOBE : `<b>${esc(site[0].toUpperCase())}</b>`);
+
+function thumbHtml(v, s) {
+  const card = s.cards?.[v.id] || {};
+  const shot = card.thumb ? picture(thumbs, v.id, window.api.thumbnail) : null;
+  const site = siteOf(v.page_url);
+  const icon = card.icon ? picture(icons, card.icon, window.api.siteIcon) : null;
+  return `<div class="thumb">${shot ? `<img class="shot" src="${esc(shot)}" alt="">` : `<div class="ph">${PLAY}</div>`}` +
+    (site ? `<span class="site" title="${esc(site)}">${icon ? `<img src="${esc(icon)}" alt="">` : badge(site)}</span>` : '') +
+    (v.duration_s ? `<span class="len">${clock(v.duration_s)}</span>` : '') +
+    '</div>';
+}
+
+function nameHtml(v) {
+  const ext = v.ext || '';
+  if (editing?.id === v.id)
+    return `<div class="rename"><input data-rename="${esc(v.id)}" value="${esc(editing.draft)}" aria-label="File name" spellcheck="false"><span class="ext">${esc(ext)}</span></div>`;
+  const base = fileBase(v);
+  return `<div class="name" title="${esc(base + ext)}">${esc(base)}<span class="ext">${esc(ext)}</span></div>`;
+}
+
+function formatHtml(v) {
+  const tag = `<span class="tag">${esc((v.ext || '.mp4').slice(1).toUpperCase())}</span>`;
+  if (v.can_download && v.qualities && v.qualities.length > 1)
+    return `<label class="fmt" title="Quality">${tag}<select data-q="${esc(v.id)}" aria-label="Quality">${v.qualities.map((q) => `<option${q === (v.default_quality || v.quality) ? ' selected' : ''}>${esc(q)}</option>`).join('')}</select></label>`;
+  const q = v.quality && v.quality !== 'default' ? v.quality : '';
+  return `<span class="fmt only">${tag}${q ? `<span class="q">${esc(q)}</span>` : ''}</span>`;
+}
+
 // One video in the panel.
 function itemHtml(v, s) {
   // Parts are playing that no known format explains: one line, nothing to download.
   if (v.kind === 'unsupported') return `<p class="unsupported" data-testid="unsupported">${esc(v.reason)}</p>`;
   const dlHtml = s.downloads.filter((d) => d.video_id === v.id).map(dlLine).join('');
   return `<div class="item" data-testid="video-${esc(v.id)}">
-        <strong>${esc(v.page_title || 'Video')}</strong>
-        <div class="meta">${esc(describe(v))}</div>
+        <div class="top">${thumbHtml(v, s)}<div class="info">${nameHtml(v)}<div class="meta">${esc(describe(v))}</div></div></div>
         ${v.can_download ? '' : `<div class="why">${esc(v.reason)}</div>`}
-        <div class="row">
-          ${v.can_download && v.qualities && v.qualities.length > 1 ? `<select data-q="${esc(v.id)}">${v.qualities.map((q) => `<option${q === (v.default_quality || v.quality) ? ' selected' : ''}>${esc(q)}</option>`).join('')}</select>` : ''}
-          <button data-id="${esc(v.id)}" ${v.can_download ? '' : 'disabled'}>Download</button>
+        <div class="actions">
+          <button type="button" class="icon edit" data-rename="${esc(v.id)}" title="Rename before downloading" aria-label="Rename" ${v.can_download ? '' : 'disabled'}>${PENCIL}</button>
+          ${formatHtml(v)}
+          <button type="button" class="download" data-id="${esc(v.id)}" ${v.can_download ? '' : 'disabled'}>${ARROW}Download</button>
         </div>
         ${dlHtml}
       </div>`;
@@ -165,6 +251,9 @@ function showView(name) {
 }
 $('#open-settings').addEventListener('click', () => showView(view === 'settings' ? 'videos' : 'settings'));
 $('#settings-back').addEventListener('click', () => showView('videos'));
+
+$('#open-folder').addEventListener('click', () => window.api.openFolder());
+$('#clear-list').addEventListener('click', () => window.api.clearList());
 
 const save = (patch) => window.api.setSettings(patch);
 $('#theme').addEventListener('click', (e) => {
@@ -196,6 +285,8 @@ function renderSettings(st) {
 let shownTab = null;
 let shownPage = null;
 function render(s) {
+  last = s;
+  $('#clear-list').disabled = !s.can_clear;
   renderTabs(s);
   renderBar(s);
   renderSettings(s.settings);
@@ -225,23 +316,90 @@ function render(s) {
     setHtml($('#morelist'), '');
     return;
   }
-  // Keep the picked qualities across re-renders.
+  // Keep the picked qualities, and a name being typed, across re-renders.
   const chosen = {};
   document.querySelectorAll('select[data-q]').forEach((el) => (chosen[el.dataset.q] = el.value));
+  const input = document.querySelector('input[data-rename]');
+  if (editing && input) Object.assign(editing, { draft: input.value, start: input.selectionStart, end: input.selectionEnd, focused: document.activeElement === input });
   const mainChanged = setHtml($('#list'), itemHtml(s.videos[0], s));
   const restChanged = setHtml($('#morelist'), rest.map((v) => itemHtml(v, s)).join(''));
   if (!mainChanged && !restChanged) return;
   document.querySelectorAll('select[data-q]').forEach((el) => {
     if (chosen[el.dataset.q]) el.value = chosen[el.dataset.q];
   });
+  // A picked quality changes the default name (it carries the quality): draw it again.
+  if (Object.keys(chosen).length && !editing) for (const v of s.videos) refreshName(v);
+  const again = document.querySelector('input[data-rename]');
+  if (editing && again && editing.focused !== false) {
+    again.focus();
+    again.setSelectionRange(editing.start ?? 0, editing.end ?? again.value.length);
+  }
+}
+
+// The name on one card, drawn again in place (after a quality is picked).
+function refreshName(v) {
+  const el = document.querySelector(`[data-testid="video-${CSS.escape(v.id)}"] .name`);
+  if (!el) return;
+  const base = fileBase(v);
+  el.title = base + (v.ext || '');
+  el.firstChild.textContent = base;
+}
+
+const videoById = (id) => last?.videos.find((v) => v.id === id);
+
+// Rename: the pencil turns the name into a text field; Enter or leaving it
+// keeps the name (made safe for every file system, as the file will be named),
+// Escape keeps the old one. An empty name goes back to the default.
+function startRename(id) {
+  const v = videoById(id);
+  if (!v) return;
+  editing = { id, draft: fileBase(v), start: 0, end: null, focused: true };
+  render(last);
+  const input = document.querySelector('input[data-rename]');
+  input?.focus();
+  input?.select();
+}
+async function endRename(keep) {
+  if (!editing) return;
+  const { id } = editing;
+  const input = document.querySelector('input[data-rename]');
+  const text = input ? input.value : editing.draft;
+  editing = null;
+  const v = videoById(id);
+  if (keep && v) {
+    const name = text.trim() ? await window.api.safeName(text, v.ext) : '';
+    if (name && name !== defaultBase(v)) names.set(id, name);
+    else names.delete(id);
+  }
+  render(last);
 }
 
 for (const list of [$('#list'), $('#morelist')]) {
   list.addEventListener('click', (e) => {
-    const id = e.target.closest('button')?.dataset.id;
+    const button = e.target.closest('button');
+    if (!button) return;
+    if (button.dataset.rename) return startRename(button.dataset.rename);
+    const id = button.dataset.id;
     if (!id) return;
-    const select = document.querySelector(`select[data-q="${id}"]`);
-    window.api.download(id, select ? select.value : undefined);
+    const select = document.querySelector(`select[data-q="${CSS.escape(id)}"]`);
+    window.api.download(id, select ? select.value : undefined, names.get(id));
+  });
+  list.addEventListener('change', (e) => {
+    const v = e.target.matches('select[data-q]') && videoById(e.target.dataset.q);
+    if (v) refreshName(v);
+  });
+  list.addEventListener('keydown', (e) => {
+    if (!e.target.matches('input[data-rename]')) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      endRename(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      endRename(false);
+    }
+  });
+  list.addEventListener('focusout', (e) => {
+    if (e.target.matches('input[data-rename]') && editing && !document.hidden) setTimeout(() => editing && document.activeElement !== document.querySelector('input[data-rename]') && endRename(true), 0);
   });
 }
 

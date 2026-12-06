@@ -99,20 +99,25 @@ export async function startMcp(api) {
       description:
         'Start downloading a found video. Streams (HLS, DASH, Vimeo JSON, YouTube) are saved as MP4; plain files keep their format. ' +
         'With no quality given it takes the default from the app\'s Settings (default_quality in list_videos: 1080p unless changed, else the nearest lower one). ' +
-        'With no folder given it saves to the folder in Settings (the Downloads folder unless changed). ' +
+        'With no folder given it saves to the folder in Settings (the Downloads folder unless changed); a folder that does not exist is created. ' +
+        'With no name given the file is named after the page title (the name field in list_videos). The answer has the saved file\'s path (file, folder). ' +
         'Only so many downloads run at once (Settings); the rest are "queued" until their turn. Returns a download id; ' +
         'use download_status to follow it, or set wait_seconds to wait here.',
       inputSchema: {
         video_id: z.string().describe('The id from open_page or list_videos, e.g. "v1"'),
         quality: z.string().optional().describe('One of the video\'s qualities from list_videos, e.g. "720p" (default: default_quality, from Settings)'),
-        folder: z.string().optional().describe('Absolute folder to save into (default: the folder in Settings)'),
+        name: z.string().optional().describe('File name, without folder, e.g. "Launch day" (the extension is added; characters a file system refuses are replaced). Default: the page title'),
+        folder: z
+          .string()
+          .optional()
+          .describe('Folder to save into: an absolute path, "~/..." or a folder inside the download folder from Settings, e.g. "clips" (created if missing; default: the folder in Settings)'),
         wait_seconds: z.number().min(0).max(600).default(0).describe('Wait up to this long for the download to finish (default 0)'),
       },
     },
-    async ({ video_id, quality, folder, wait_seconds }) => {
+    async ({ video_id, quality, name, folder, wait_seconds }) => {
       let dl;
       try {
-        dl = core.download(video_id, { folder, quality });
+        dl = core.download(video_id, { folder, quality, name });
       } catch (e) {
         return fail(e.message);
       }

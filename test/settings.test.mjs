@@ -152,8 +152,8 @@ export async function run() {
     await shot('panel-dark.png');
 
     // Two downloads with "1 at once": the second waits until the first is done.
-    await hls().locator('button').click();
-    await dash().locator('button').click();
+    await hls().locator('button.download').click();
+    await dash().locator('button.download').click();
     const samples = [];
     for (const end = Date.now() + 90000; Date.now() < end; ) {
       const d = (await st()).downloads;
@@ -226,7 +226,7 @@ export async function run() {
     await win.ui.fill('#url', site.url);
     await win.ui.press('#url', 'Enter');
     await win.ui.waitForFunction(() => document.querySelectorAll('.item').length === 8, null, { timeout: 15000 });
-    await win.ui.locator('#list .item button').click();
+    await win.ui.locator('#list .item button.download').click();
     await win.ui.waitForSelector('#list .dl.ok', { timeout: 60000 });
     const plain = (await st()).downloads[0];
     await sleep(500);

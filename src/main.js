@@ -4,6 +4,7 @@
 //                       add --show to watch what the agent does)
 
 import { app, BrowserWindow, WebContentsView, session, ipcMain, dialog, nativeTheme, Notification, shell } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Core } from './core.js';
@@ -11,6 +12,7 @@ import { addressOrSearch } from './address.js';
 import { Bookmarks, isWebUrl } from './bookmarks.js';
 import { AdBlock, siteOf } from './adblock.js';
 import { Settings, settingsFile } from './settings.js';
+import { userName } from './names.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MCP = process.argv.includes('--mcp');
@@ -68,6 +70,8 @@ function publicVideo(v, i) {
     protection: v.protection,
     quality: v.quality ?? null,
     qualities: v.qualities ? v.qualities.map((q) => q.label) : null,
+    name: v.name ?? null,
+    ext: v.ext ?? null,
     default_quality: v.defaultQuality ?? null,
     duration_s: v.duration ? Math.round(v.duration * 10) / 10 : null,
     size_mb: v.size ? Math.round((v.size / 1048576) * 10) / 10 : null,
@@ -87,6 +91,9 @@ function publicDownload(d) {
     progress: Math.round(d.progress * 100) / 100,
     size_mb: Math.round((d.bytes / 1048576) * 10) / 10,
     file: d.file,
+    name: path.basename(d.file),
+    folder: path.dirname(d.file),
+    folder_created: !!d.folderCreated,
     error: d.error,
   };
 }
@@ -158,7 +165,36 @@ app.whenReady().then(async () => {
       return { folder: settings.folder(), quality: s.quality, parallel: s.parallel };
     },
     openHidden,
+    thumbnails: SHOW,
   });
+
+  // The site's icon on each card: the icon a page names (or its /favicon.ico),
+  // fetched once per site like a browser does for its tabs, kept in memory.
+  // Only for the window's cards (the hidden agent shows none).
+  const icons = new Map(); // host -> data: URL, or null when there is none / still loading
+  const pageIcons = new Map(); // host -> the icon addresses its page named
+  const iconFor = (pageUrl) => {
+    let host;
+    try {
+      host = new URL(pageUrl).host;
+    } catch {
+      return null;
+    }
+    if (!SHOW || !/^https?:/.test(pageUrl)) return null;
+    if (!icons.has(host)) {
+      icons.set(host, null);
+      const tries = [...(pageIcons.get(host) || []), new URL('/favicon.ico', pageUrl).href];
+      core
+        .fetchIcon(tries, pageUrl)
+        .then((data) => {
+          if (!data) return;
+          icons.set(host, data);
+          push();
+        })
+        .catch(() => {});
+    }
+    return icons.get(host) ? host : null;
+  };
 
   // The person's bookmarks, in the window's profile folder. The agent (--mcp)
   // has none: its window shows no star and no bookmarks bar.
@@ -190,6 +226,7 @@ app.whenReady().then(async () => {
   const state = () => {
     const wc = current.wc;
     const history = wc.navigationHistory;
+    const listed = core.listVideos(wc);
     return {
       url: wc.getURL(),
       title: wc.getTitle(),
@@ -199,7 +236,11 @@ app.whenReady().then(async () => {
       bookmarks: bookmarks ? bookmarks.list : null,
       bookmarked: !!bookmarks?.has(wc.getURL()),
       ad_blocking: { site: siteOf(wc.getURL()), on: adblock.isOn(wc.getURL()) },
-      videos: core.listVideos(wc).map((v, i) => publicVideo({ ...v, defaultQuality: core.defaultQuality(v) }, i)),
+      videos: listed.map((v, i) => publicVideo({ ...v, defaultQuality: core.defaultQuality(v), name: core.defaultName(v), ext: core.extension(v) }, i)),
+      // For the window's cards: whether a video has a thumbnail, and its site's
+      // icon (both fetched by id with the thumbnail / site-icon calls).
+      cards: Object.fromEntries(listed.map((v) => [v.id, { thumb: !!v.thumb, icon: iconFor(v.pageUrl) }])),
+      can_clear: listed.length > 0 || core.listDownloads().some((d) => d.state === 'done' || d.state === 'failed'),
       downloads: core.listDownloads().map(publicDownload),
       tabs: MCP ? null : tabs.map(tabState),
       tab: current.id,
@@ -326,6 +367,15 @@ app.whenReady().then(async () => {
       if (e.isMainFrame && !e.isSameDocument) core.reset(wc);
     });
     for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(ev, push);
+    // The icons the page names, for its cards.
+    wc.on('page-favicon-updated', (_e, urls) => {
+      try {
+        const host = new URL(wc.getURL()).host;
+        pageIcons.set(host, urls.filter((u) => /^(https?|data):/.test(u)).slice(0, 4));
+        if (icons.has(host) && !icons.get(host)) icons.delete(host); // try again with them
+        push();
+      } catch {}
+    });
     wc.on('before-input-event', shortcut);
     return tab;
   }
@@ -435,15 +485,36 @@ app.whenReady().then(async () => {
     const url = addressOrSearch(text);
     return url ? api.openPage(url).catch((err) => ({ error: err.message })) : null;
   });
-  ipcMain.handle('download', (e, id, quality) => {
+  ipcMain.handle('download', (e, id, quality, name) => {
     if (!fromUi(e)) return null;
     try {
-      return publicDownload(core.download(id, { quality }));
+      return publicDownload(core.download(id, { quality, name: typeof name === 'string' ? name : undefined }));
     } catch (e) {
       return { error: e.message };
     }
   });
   ipcMain.handle('state', (e) => (fromUi(e) ? state() : null));
+  // A card's pictures: the video's thumbnail and its site's icon (data: URLs).
+  ipcMain.handle('thumbnail', (e, id) => (fromUi(e) ? (core.videos.get(id)?.thumb ?? null) : null));
+  ipcMain.handle('site-icon', (e, host) => (fromUi(e) ? (icons.get(host) ?? null) : null));
+  // The bottom bar: open the download folder (created if missing), clear the list.
+  // DOWNLOADER_NO_OPEN=1 (the tests) only says which folder it would open.
+  ipcMain.handle('open-folder', async (e) => {
+    if (!fromUi(e)) return null;
+    const dir = settings.folder();
+    fs.mkdirSync(dir, { recursive: true });
+    console.error(`[open-folder] ${dir}`);
+    if (process.env.DOWNLOADER_NO_OPEN !== '1') {
+      const err = await shell.openPath(dir);
+      if (err) return { error: err };
+    }
+    return { folder: dir };
+  });
+  // The name a file will get from what the person typed on a card.
+  ipcMain.handle('safe-name', (e, name, ext) => (fromUi(e) ? userName(String(name ?? ''), typeof ext === 'string' ? ext : '') : null));
+  ipcMain.handle('clear-list', (e) => {
+    if (fromUi(e)) core.clear(current.wc);
+  });
   for (const action of ['back', 'forward', 'reload', 'newTab', 'closeTab', 'nextTab', 'prevTab']) {
     ipcMain.handle(action, (e) => {
       // The agent's window has one page: no tab actions there.

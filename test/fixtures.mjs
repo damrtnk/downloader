@@ -36,6 +36,9 @@
 //                      signed query (Loom style: bare parts, the player adds the query)
 //   consent/           a consent dialog in a cross-site iframe (frame.html, served from the
 //                      other site) covers the player until "Reject all"; then Play starts it
+//   cards/             2.21: a page with an icon (icon.png) and a title with characters file
+//                      systems refuse; a playing video, a paused one showing its poster
+//                      (poster.jpg, solid blue) and one playing in a same-site iframe
 //   private/           a page whose video is served only after /login (cookie)
 //   adblock/           2.19: a news page served as NEWS_HOST (an ordinary site name: the
 //                      lists never hide boxes on 127.0.0.1 or localhost) with its own video,
@@ -68,7 +71,7 @@ const ENC = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '
 const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 
 // Bump when the site changes, so an old built copy is rebuilt.
-const VERSION = '2.19';
+const VERSION = '2.21';
 
 // Ad-network host names the test pages use, all mapped to this machine by
 // Chromium's --host-resolver-rules, so no request leaves it.
@@ -137,6 +140,7 @@ export function build(dir) {
   buildAdblock(dir);
   buildConsent(dir);
   buildEmbedded(dir);
+  buildCards(dir);
 
   // Behind a login
   fs.copyFileSync(path.join(dir, 'sample.mp4'), path.join(dir, 'private/secret.mp4'));
@@ -606,6 +610,35 @@ function buildAdblock(dir) {
   );
 }
 
+// 2.21: the video cards. The poster is one solid color, so a test can tell a
+// thumbnail shows it.
+export const POSTER_RGB = [32, 80, 224];
+export const CARDS_TITLE = 'Launch: "day" one? <final>|cut*';
+function buildCards(dir) {
+  const d = (p) => path.join(dir, p);
+  fs.mkdirSync(d('cards'), { recursive: true });
+  for (const f of ['main.mp4', 'clip.mp4', 'framed.mp4']) fs.copyFileSync(d('sample.mp4'), d(`cards/${f}`));
+  const hex = POSTER_RGB.map((c) => c.toString(16).padStart(2, '0')).join('');
+  ff(['-f', 'lavfi', '-i', `color=c=0x${hex}:s=480x270`, '-frames:v', '1', '-q:v', '2', d('cards/poster.jpg')]);
+  ff(['-f', 'lavfi', '-i', 'color=c=0xff8800:s=32x32', '-frames:v', '1', d('cards/icon.png')]);
+  const title = CARDS_TITLE.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  fs.writeFileSync(
+    d('cards/frame.html'),
+    '<!DOCTYPE html><html><head><title>Framed</title></head><body style="margin:0"><video src="framed.mp4" width="320" height="180" style="display:block" muted autoplay loop></video></body></html>'
+  );
+  fs.writeFileSync(
+    d('cards/index.html'),
+    `<!DOCTYPE html><html><head><title>${title}</title><link rel="icon" href="icon.png"></head><body style="margin:16px;font-family:sans-serif">
+<h1 style="margin:0 0 12px">Cards</h1>
+<video id="main" src="main.mp4" width="480" height="270" muted autoplay></video>
+<div style="display:flex;gap:16px;margin-top:12px">
+  <video id="poster" src="clip.mp4" poster="poster.jpg" preload="metadata" width="320" height="180"></video>
+  <iframe src="frame.html" width="320" height="180" scrolling="no" style="border:0"></iframe>
+</div>
+</body></html>`
+  );
+}
+
 // The CloudFront-style query the signed/ stand-in needs on every request.
 export const SIGNED_QUERY = 'Policy=eyJTdGF0ZW1lbnQiOltdfQ__&Signature=test-signature~ok&Key-Pair-Id=KTEST';
 
@@ -619,6 +652,8 @@ const TYPES = {
   '.json': 'application/json',
   '.js': 'text/javascript',
   '.gif': 'image/gif',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
 };
 
 // A tiny static server with Range support (video elements need it).

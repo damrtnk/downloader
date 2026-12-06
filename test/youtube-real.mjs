@@ -44,7 +44,7 @@ let pageLength = null;
     console.log(`window: the panel shows "${meta}"`);
     await windowShot(app, 'https://www.youtube.com/watch', path.join(proof, 'real-window-found.png'));
     const t0 = Date.now();
-    await item.locator('button').click();
+    await item.locator('button.download').click();
     await page.waitForTimeout(6000);
     const running = await item.locator('.dl').first().innerText();
     await windowShot(app, 'https://www.youtube.com/watch', path.join(proof, 'real-window-downloading.png'));

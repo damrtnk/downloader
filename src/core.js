@@ -17,6 +17,7 @@ import { findEmbedded } from './embedded.js';
 import { watchBodies } from './bodies.js';
 import { youtubeId, isGoogleVideo, watchAnswers, playerInfo, qualitiesOf, labelOfQuality, captureYoutube } from './youtube.js';
 import { pickDefault } from './settings.js';
+import { safeName, userName, resolveFolder } from './names.js';
 
 // Our own requests carry the page's Referer in this header; it is swapped for a
 // real Referer just before sending (Chromium refuses a cross-site Referer set
@@ -49,12 +50,19 @@ const MEDIA_SCAN = `(() => {
   const vw = innerWidth, vh = innerHeight;
   return Array.from(document.querySelectorAll('video'), (v) => {
     const r = v.getBoundingClientRect();
-    const w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
-    const h = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
-    return { src: String(v.currentSrc || ''), duration: v.duration, muted: v.muted, loop: v.loop, volume: v.volume, paused: v.paused, area: w * h };
+    const x = Math.max(r.left, 0), y = Math.max(r.top, 0);
+    const w = Math.max(0, Math.min(r.right, vw) - x);
+    const h = Math.max(0, Math.min(r.bottom, vh) - y);
+    return { src: String(v.currentSrc || ''), duration: v.duration, muted: v.muted, loop: v.loop, volume: v.volume, paused: v.paused, area: w * h,
+      x, y, w, h, ready: v.readyState, time: v.currentTime, poster: !!v.poster };
   }).slice(0, 50);
 })()`;
-
+// Runs in a page's main frame: where its iframes are (an iframe's videos are
+// measured inside it), to place them on the page for a thumbnail.
+const FRAME_SCAN = `Array.from(document.querySelectorAll('iframe'), (f) => {
+  const r = f.getBoundingClientRect();
+  return { src: f.src, x: r.left + f.clientLeft, y: r.top + f.clientTop };
+}).slice(0, 50)`;
 function cleanMedia(m) {
   if (!m || typeof m !== 'object') return null;
   const num = (x) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : 0);
@@ -66,8 +74,21 @@ function cleanMedia(m) {
     volume: num(m.volume),
     paused: m.paused !== false,
     area: Math.round(num(m.area)),
+    x: num(m.x),
+    y: num(m.y),
+    w: num(m.w),
+    h: num(m.h),
+    ready: num(m.ready),
+    time: num(m.time),
+    poster: m.poster === true,
   };
 }
+// Thumbnails: a picture of the video as the page shows it, taken once it shows
+// one (its poster, or a frame a moment into playing), and only while big
+// enough on screen. Tried for a while after a video is found, then given up.
+const THUMB_WIDTH = 256;
+const THUMB_TRIES = 60;
+const showsPicture = (m) => m.w >= 64 && m.h >= 36 && ((m.ready >= 2 && (m.time >= 1.5 || m.paused)) || (m.paused && m.poster));
 
 // Lengths that match: within 1 s or 2 %.
 const sameLength = (a, b) => !!a && !!b && Math.abs(a - b) <= Math.max(1, 0.02 * b);
@@ -79,15 +100,6 @@ function lowerHeaders(h = {}) {
   const out = {};
   for (const [k, v] of Object.entries(h)) out[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v);
   return out;
-}
-
-function sanitize(name) {
-  const clean = String(name || 'video')
-    .replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 120);
-  return clean || 'video';
 }
 
 function uniquePath(dir, base, ext) {
@@ -191,8 +203,10 @@ export class Core extends EventEmitter {
   // settings: () => { folder, quality, parallel } — the download folder, the
   // default quality ("highest", "1080p", ...) and how many downloads run at once
   // (settings.js); read at each download, so a change applies to the next one.
-  constructor({ session, webContents, settings, openHidden = null }) {
+  // thumbnails: take a picture of each video for the window's cards.
+  constructor({ session, webContents, settings, openHidden = null, thumbnails = false }) {
     super();
+    this.thumbs = thumbnails;
     this.ses = session;
     this.settings = settings;
     this.openHidden = openHidden;
@@ -211,7 +225,7 @@ export class Core extends EventEmitter {
     this.attach();
     // Pages with several videos are looked at every second to tell the main one.
     this.scanTimer = setInterval(() => {
-      for (const page of this.pages.values()) if (this.pageVideos(page).length > 1) this.scanMedia(page);
+      for (const page of this.pages.values()) if (this.pageVideos(page).length > 1 || this.wantsThumbs(page)) this.scanMedia(page);
     }, SCAN_EVERY);
     this.scanTimer.unref?.();
   }
@@ -476,13 +490,32 @@ export class Core extends EventEmitter {
 
   // Requests made by the app itself, through the browser session: same cookies
   // and network stack as the page.
-  async request(url, { referer, range } = {}) {
+  async request(url, { referer, range, cache = 'no-store' } = {}) {
     const headers = { [OWN_MARK]: '1' };
     if (referer) headers[REFERER_MARK] = referer;
     if (range) headers.Range = `bytes=${range[0]}-${range[1]}`;
-    const res = await this.ses.fetch(url, { credentials: 'include', headers, cache: 'no-store' });
+    const res = await this.ses.fetch(url, { credentials: 'include', headers, cache });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res;
+  }
+
+  // A site's icon for the window's cards, as a data: URL: the first of these
+  // addresses that answers with a small picture (null if none does).
+  async fetchIcon(urls, referer) {
+    for (const url of urls) {
+      if (/^data:image\//i.test(url)) {
+        if (url.length < 200000) return url;
+        continue;
+      }
+      try {
+        const res = await this.request(url, { referer, cache: 'default' });
+        const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        const body = Buffer.from(await res.arrayBuffer());
+        if (!/^image\//.test(type) || !body.length || body.length > 256 * 1024) continue;
+        return `data:${type};base64,${body.toString('base64')}`;
+      } catch {}
+    }
+    return null;
   }
 
   async fetchText(url, referer) {
@@ -844,12 +877,26 @@ export class Core extends EventEmitter {
     page.scanning = true;
     try {
       if (page.wc.isDestroyed()) return;
-      const frames = page.wc.mainFrame.framesInSubtree;
-      const found = await Promise.all(
-        frames.map((f) => Promise.race([f.executeJavaScript(MEDIA_SCAN).catch(() => []), sleep(SCAN_TIMEOUT).then(() => [])]))
-      );
+      const main = page.wc.mainFrame;
+      const frames = main.framesInSubtree;
+      const run = (f, code) => Promise.race([f.executeJavaScript(code).catch(() => []), sleep(SCAN_TIMEOUT).then(() => [])]);
+      const found = await Promise.all(frames.map((f) => run(f, MEDIA_SCAN)));
       if (page.generation !== gen || this.pages.get(page.wc.id) !== page) return;
-      page.media = found.flatMap((list) => (Array.isArray(list) ? list.slice(0, 50) : [])).map(cleanMedia).filter(Boolean);
+      // An iframe's videos are measured inside it: placed on the page by its
+      // iframe element, when the main frame has exactly one with that address.
+      const needOffsets = this.thumbs && found.some((list, i) => frames[i] !== main && Array.isArray(list) && list.length);
+      const iframes = needOffsets ? await run(main, FRAME_SCAN) : [];
+      const offset = (f) => {
+        if (f === main) return { x: 0, y: 0 };
+        if (f.parent !== main || !Array.isArray(iframes)) return null;
+        const same = iframes.filter((x) => x && x.src === f.url);
+        return same.length === 1 ? { x: Number(same[0].x) || 0, y: Number(same[0].y) || 0 } : null;
+      };
+      page.media = found.flatMap((list, i) => {
+        if (!Array.isArray(list)) return [];
+        const at = offset(frames[i]);
+        return list.slice(0, 50).map(cleanMedia).filter(Boolean).map((m) => (at ? { ...m, x: m.x + at.x, y: m.y + at.y } : { ...m, w: 0, h: 0 }));
+      });
     } catch {
       // A page between loads: try again next time.
     } finally {
@@ -861,6 +908,52 @@ export class Core extends EventEmitter {
       page.order = order;
       this.emit('change');
     }
+    if (this.wantsThumbs(page)) this.takeThumbs(page);
+  }
+
+  // The page in front has videos without a thumbnail that may still get one.
+  wantsThumbs(page) {
+    return this.thumbs && page === this.active && this.pageVideos(page).some((v) => !v.thumb && v.kind !== 'unsupported' && (v.thumbTries || 0) < THUMB_TRIES);
+  }
+
+  // Takes the thumbnails that can be taken now: the part of the page where a
+  // video shows a picture (rank matched each video to its element). No request
+  // goes anywhere: it is a picture of what the page already shows.
+  async takeThumbs(page) {
+    if (page.thumbing) return;
+    page.thumbing = true;
+    const gen = page.generation;
+    let changed = false;
+    try {
+      for (const v of this.listVideos(page.wc)) {
+        if (v.thumb || v.kind === 'unsupported' || (v.thumbTries || 0) >= THUMB_TRIES) continue;
+        v.thumbTries = (v.thumbTries || 0) + 1;
+        const m = v.element;
+        if (!m || !showsPicture(m)) continue;
+        const rect = { x: Math.round(m.x), y: Math.round(m.y), width: Math.round(m.w), height: Math.round(m.h) };
+        const img = await Promise.race([page.wc.capturePage(rect).catch(() => null), sleep(SCAN_TIMEOUT).then(() => null)]);
+        if (!img || img.isEmpty() || page.generation !== gen || this.videos.get(v.id) !== v) continue;
+        const small = img.getSize().width > THUMB_WIDTH ? img.resize({ width: THUMB_WIDTH, quality: 'good' }) : img;
+        v.thumb = `data:image/jpeg;base64,${small.toJPEG(80).toString('base64')}`;
+        changed = true;
+      }
+    } catch (e) {
+      console.error('[thumbs]', e.message);
+    } finally {
+      page.thumbing = false;
+    }
+    if (changed) this.emit('change');
+  }
+
+  // "Clear the list" in the window: the found videos of this page (they come
+  // back when the page is opened again) and the finished downloads. Running
+  // and waiting downloads stay; files stay on disk.
+  clear(wc) {
+    const page = this.pageOf(wc);
+    if (page) for (const [id, v] of this.videos) if (v.page === page) this.videos.delete(id);
+    for (const [id, d] of this.downloads) if (d.state === 'done' || d.state === 'failed') this.downloads.delete(id);
+    if (page) page.order = '';
+    this.emit('change');
   }
 
   // One video reached two ways: the plain file a <video> element plays, and a
@@ -904,6 +997,7 @@ export class Core extends EventEmitter {
       // A plain file's length is known once its element has read it.
       if (m && v.kind === 'file' && !v.duration && m.duration) v.duration = m.duration;
       element.set(v, m);
+      v.element = m; // for its thumbnail
     }
     const height = (v) => v.qualities?.[0]?.height || 0;
     const num = (v) => Number(v.id.slice(1));
@@ -922,18 +1016,47 @@ export class Core extends EventEmitter {
     });
   }
 
-  download(videoId, { folder, quality } = {}) {
+  // The file name a video gets by default (no extension): the page's title,
+  // else the file's own name; made safe for every file system.
+  defaultName(v) {
+    let fromUrl = '';
+    try {
+      fromUrl = decodeURIComponent(path.basename(new URL(v.url).pathname)).replace(/\.[a-z0-9]{2,4}$/i, '');
+    } catch {}
+    return safeName(v.pageTitle || fromUrl);
+  }
+
+  // The saved file's extension: streams become MP4; plain files keep theirs.
+  extension(v) {
+    if (v.kind !== 'file') return '.mp4';
+    try {
+      return path.extname(new URL(v.url).pathname).toLowerCase() || '.mp4';
+    } catch {
+      return '.mp4';
+    }
+  }
+
+  // name: the file name to save as (no folder; the extension is added). Not
+  // given: the default name, plus the quality when one other than the default
+  // was asked for. folder: see resolveFolder (names.js); created if missing.
+  download(videoId, { folder, quality, name } = {}) {
     const v = this.videos.get(videoId);
     if (!v) throw new Error(`No video with id "${videoId}". Call list_videos to see the current ids.`);
     if (!v.canDownload) throw new Error(`Cannot download ${videoId}: ${v.reason}`);
     // No quality asked: the default one from Settings (or the nearest lower).
     const set = this.settings();
-    const q = quality == null || quality === '' ? pickDefault(v.qualities, set.quality) : pickQuality(v, quality);
-    const dir = folder || set.folder;
+    const def = pickDefault(v.qualities, set.quality);
+    const q = quality == null || quality === '' ? def : pickQuality(v, quality);
+    const dir = folder ? resolveFolder(folder, set.folder) : set.folder;
+    if (fs.existsSync(dir) && !fs.statSync(dir).isDirectory()) throw new Error(`"${dir}" is a file, not a folder.`);
+    const created = !fs.existsSync(dir);
     fs.mkdirSync(dir, { recursive: true });
-    let base = sanitize(v.pageTitle || path.basename(new URL(v.url).pathname));
-    if (quality && q) base += ` ${q.label}`;
-    const ext = v.kind === 'file' ? path.extname(new URL(v.url).pathname).toLowerCase() || '.mp4' : '.mp4';
+    const ext = this.extension(v);
+    let base = name != null && String(name).trim() ? userName(name, ext) : '';
+    if (!base) {
+      base = this.defaultName(v);
+      if (q && def && q.label !== def.label) base += ` ${q.label}`;
+    }
     const file = uniquePath(dir, base, ext);
     const dl = {
       id: `d${this.nextDownload++}`,
@@ -943,6 +1066,7 @@ export class Core extends EventEmitter {
       progress: 0,
       bytes: 0,
       file,
+      folderCreated: created,
       error: null,
       startedAt: new Date().toISOString(),
     };

@@ -3,7 +3,12 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   navigate: (url) => ipcRenderer.invoke('navigate', url),
-  download: (id, quality) => ipcRenderer.invoke('download', id, quality),
+  download: (id, quality, name) => ipcRenderer.invoke('download', id, quality, name),
+  thumbnail: (id) => ipcRenderer.invoke('thumbnail', id),
+  siteIcon: (host) => ipcRenderer.invoke('site-icon', host),
+  safeName: (name, ext) => ipcRenderer.invoke('safe-name', name, ext),
+  openFolder: () => ipcRenderer.invoke('open-folder'),
+  clearList: () => ipcRenderer.invoke('clear-list'),
   state: () => ipcRenderer.invoke('state'),
   back: () => ipcRenderer.invoke('back'),
   forward: () => ipcRenderer.invoke('forward'),

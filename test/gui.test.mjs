@@ -173,10 +173,10 @@ export async function run() {
     const fold = await page.locator('#more summary').innerText();
     await page.click('#more summary');
     const items = await page.$$eval('.item', (els) =>
-      els.map((e) => ({ text: e.innerText, disabled: e.querySelector('button').disabled }))
+      els.map((e) => ({ text: e.innerText, disabled: e.querySelector('button.download').disabled }))
     );
     check(`the panel lists 8 videos (${items.filter((i) => !i.disabled).length} downloadable): the plain MP4 the page plays first, "${fold}"`, () =>
-      assert.ok(items.length === 8 && /^Test videos\nFile · 6 s/.test(items[0].text) && fold === '7 more on this page')
+      assert.ok(items.length === 8 && /(^|\n)Test videos\.mp4\nFile · 6 s/.test(items[0].text) && fold === '7 more on this page')
     );
     const drms = items.filter((i) => /DRM/.test(i.text) && /Protected/.test(i.text));
     check(`both DRM videos show the reason and their button is disabled (${drms.length})`, () => assert.ok(drms.length === 2 && drms.every((d) => d.disabled), JSON.stringify(items)));
@@ -188,7 +188,7 @@ export async function run() {
     const hlsItem = page.locator('.item', { hasText: 'Stream (HLS) · 2 qualities' });
     await hlsItem.locator('select').selectOption('360p');
     await page.waitForTimeout(500); // a panel refresh must keep the choice
-    await hlsItem.locator('button').click();
+    await hlsItem.locator('button.download').click();
     await hlsItem.locator('.dl.ok').waitFor({ timeout: 60000 });
     const saved = (await hlsItem.locator('.dl.ok').innerText()).replace(/^Saved:\s*/, '');
     const p = probe(saved);
@@ -276,7 +276,7 @@ export async function run() {
     );
     await windowShot(app, `${site.url}vimeo/`, path.join(shots211, 'window-vimeo.png'));
     await vimeoItem.locator('select').selectOption('360p');
-    await vimeoItem.locator('button').click();
+    await vimeoItem.locator('button.download').click();
     await vimeoItem.locator('.dl.ok').waitFor({ timeout: 60000 });
     const vSaved = (await vimeoItem.locator('.dl.ok').innerText()).replace(/^Saved:\s*/, '');
     const vp = probe(vSaved);
@@ -289,7 +289,7 @@ export async function run() {
     const drmItem = page.locator('.item', { hasText: 'Stream (Vimeo)' });
     await drmItem.locator('.why').waitFor({ timeout: 15000 });
     const drmWhy = await drmItem.locator('.why').innerText();
-    const drmDisabled = await drmItem.locator('button').isDisabled();
+    const drmDisabled = await drmItem.locator('button.download').isDisabled();
     check(`the Vimeo stream with DRM shows the reason, Download disabled: "${drmWhy}"`, () => assert.ok(/DRM/.test(drmWhy) && drmDisabled));
     await windowShot(app, `${site.url}vimeodrm/`, path.join(shots211, 'window-vimeo-drm.png'));
 
@@ -331,7 +331,7 @@ export async function run() {
       );
       await windowShot(app, pageUrl, path.join(shots212, `window-${sub}.png`));
       if (quality) await item.locator('select').selectOption(quality);
-      await item.locator('button').click();
+      await item.locator('button.download').click();
       await item.locator('.dl.ok').waitFor({ timeout: 60000 });
       const saved = (await item.locator('.dl.ok').innerText()).replace(/^Saved:\s*/, '');
       const p = probe(saved);
@@ -363,7 +363,7 @@ export async function run() {
       );
       await windowShot(app, pageUrl, path.join(shots218, `window-${sub}.png`));
       if (quality) await item.locator('select').selectOption(quality);
-      await item.locator('button').click();
+      await item.locator('button.download').click();
       await item.locator('.dl.ok').waitFor({ timeout: 60000 });
       const saved = (await item.locator('.dl.ok').innerText()).replace(/^Saved:\s*/, '');
       const p = probe(saved);

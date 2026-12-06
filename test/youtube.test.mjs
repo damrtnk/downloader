@@ -124,7 +124,7 @@ export async function run() {
     const picked = await item.locator('select').inputValue();
     check(`the panel shows "${meta}", the menu on ${picked}`, () => assert.ok(picked === '720p'));
     await windowShot(app, yt.watchUrl, path.join(proof, 'window-found.png'));
-    await item.locator('button').click();
+    await item.locator('button.download').click();
     await item.locator('.dl').first().waitFor({ timeout: 10000 });
     const running = await item.locator('.dl').first().innerText();
     await windowShot(app, yt.watchUrl, path.join(proof, 'window-downloading.png'));
@@ -138,7 +138,7 @@ export async function run() {
     // 360p from the menu: the hidden page sets the player's quality, which
     // YouTube keeps for every tab; the person's own setting is put back after.
     await item.locator('select').selectOption('360p');
-    await item.locator('button').click();
+    await item.locator('button.download').click();
     await page.waitForFunction(() => document.querySelectorAll('#list .item .dl.ok').length === 2, null, { timeout: 120000 });
     const saved360 = (await item.locator('.dl.ok').nth(1).innerText()).replace(/^Saved:\s*/, '');
     const watch = await pageSession(app.port, yt.watchUrl);
