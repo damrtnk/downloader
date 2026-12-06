@@ -8,5 +8,7 @@
   { "name": "TED talk", "url": "https://www.ted.com/talks/sir_ken_robinson_do_schools_kill_creativity" },
   { "name": "Vimeo", "url": "https://vimeo.com/76979871" },
   { "name": "PeerTube (Framatube)", "url": "https://framatube.org/w/9c9de5e8-0a1e-484a-b099-e80766180a6d" },
-  { "name": "NASA image library", "url": "https://images.nasa.gov/details/A1Launch" }
+  { "name": "NASA image library", "url": "https://images.nasa.gov/details/A1Launch" },
+  { "name": "Dailymotion (Continue without accepting)", "url": "https://www.dailymotion.com/video/x3z49k", "click": [640, 608] },
+  { "name": "Al Jazeera, Brightcove (Reject all, Play, pre-roll)", "url": "https://www.aljazeera.com/video/al-jazeera-world/2026/11/22/coxs-bazar-rohingya-life-in-exile", "click": [[1122, 690], [432, 347]], "wait": 25 }
 ]

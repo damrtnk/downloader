@@ -8,7 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { build, serve, DURATION, BUILT_APP, HOST_RULES, AD_HOSTS } from './fixtures.mjs';
+import ffmpegPath from 'ffmpeg-static';
+import { build, serve, DURATION, BUILT_APP, HOST_RULES, AD_HOSTS, CONSENT_BUTTON, PLAY_BUTTON } from './fixtures.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const proof = path.join(root, '.proof');
@@ -43,6 +44,22 @@ export async function connect(extraEnv = {}) {
     return { isError: !!r.isError, data: first.type === 'text' ? tryJson(first.text) : first, raw: r };
   };
   return { client, call, downloads, tmp, transport };
+}
+
+// The middle of the area of one color in a PNG (a screenshot), or null.
+export function findColor(png, [r, g, b]) {
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  const raw = execFileSync(ffmpegPath, ['-v', 'error', '-i', 'pipe:0', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { input: png, maxBuffer: 64 << 20 });
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      if (Math.abs(raw[i] - r) < 8 && Math.abs(raw[i + 1] - g) < 8 && Math.abs(raw[i + 2] - b) < 8) {
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+      }
+    }
+  return x1 < 0 ? null : { x: Math.round((x0 + x1) / 2), y: Math.round((y0 + y1) / 2), width, height };
 }
 
 const tryJson = (t) => {
@@ -223,6 +240,31 @@ export async function run() {
     const sProbe = sDone.file ? probe(sDone.file) : {};
     check(`signed parts (a bare part gives ${unsigned.status}) download with the playlist's query: ${path.basename(sDone.file || '')}, ${sProbe.duration?.toFixed(1)} s, ${sProbe.video?.width}x${sProbe.video?.height}, audio: ${sProbe.audio}`, () =>
       assert.ok(unsigned.status === 403 && signed.length === 1 && sDone.state === 'done' && sProbe.video?.height === 360 && sProbe.audio && Math.abs(sProbe.duration - DURATION) < 0.5)
+    );
+
+    // 2.14: in the hidden window, a click at a point of the screenshot lands
+    // there, also inside a cross-site iframe (the consent dialog).
+    const consentUrl = `${site.url}consent/?frame=${encodeURIComponent(cdn.url + 'consent/frame.html')}`;
+    const asked = (await call('open_page', { url: consentUrl, wait_seconds: 2 })).data;
+    const screenshot = async (name) => {
+      const png = Buffer.from((await call('screenshot')).data.data, 'base64');
+      fs.writeFileSync(path.join(proof, '2.14', name), png);
+      return png;
+    };
+    fs.mkdirSync(path.join(proof, '2.14'), { recursive: true });
+    const reject = findColor(await screenshot('1-consent.png'), CONSENT_BUTTON);
+    check(`the consent page lists no video while the dialog (from ${new URL(cdn.url).host}, the page on ${new URL(site.url).host}) covers it; "Reject all" is at ${reject?.x},${reject?.y} of a ${reject?.width}x${reject?.height} screenshot`, () =>
+      assert.ok(asked.videos.length === 0 && asked.title === 'Consent: asked' && reject)
+    );
+    const rejected = (await call('click', { x: reject.x, y: reject.y, wait_seconds: 1 })).data;
+    const play = findColor(await screenshot('2-rejected.png'), PLAY_BUTTON);
+    check(`a click on "Reject all" (inside the cross-site iframe) closes the dialog: "${rejected.title}"`, () =>
+      assert.ok(rejected.title === 'Consent: rejected' && rejected.videos.length === 0 && play)
+    );
+    const played = (await call('click', { x: play.x, y: play.y, wait_seconds: 2 })).data;
+    await screenshot('3-playing.png');
+    check(`then a click on Play gets the video listed: "${played.title}", ${played.videos.map((v) => `${v.kind} ${new URL(v.url).pathname} ${v.duration_s} s`).join(', ')} (.proof/2.14/)`, () =>
+      assert.ok(played.title === 'Consent: playing' && played.videos.length === 1 && played.videos[0].url.endsWith('/consent/video.mp4') && played.videos[0].can_download)
     );
 
     const shot = await call('screenshot');

@@ -22,6 +22,8 @@
 //   audioonly/         an HLS stream with 720p, 360p and an audio-only variant
 //   signed/            an HLS stream whose playlists and parts answer 403 without the
 //                      signed query (Loom style: bare parts, the player adds the query)
+//   consent/           a consent dialog in a cross-site iframe (frame.html, served from the
+//                      other site) covers the player until "Reject all"; then Play starts it
 //   private/           a page whose video is served only after /login (cookie)
 //   safety/            a page that asks for the camera, microphone, location and
 //                      notifications, checks for Node.js, and starts two downloads by itself
@@ -50,7 +52,7 @@ const ENC = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '
 const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 
 // Bump when the site changes, so an old built copy is rebuilt.
-const VERSION = '2.13';
+const VERSION = '2.14';
 
 // Ad-network host names the test pages use, all mapped to this machine by
 // Chromium's --host-resolver-rules, so no request leaves it.
@@ -112,6 +114,7 @@ export function build(dir) {
   buildVimeo(dir);
   buildPieces(dir);
   buildOffers(dir);
+  buildConsent(dir);
 
   // Behind a login
   fs.copyFileSync(path.join(dir, 'sample.mp4'), path.join(dir, 'private/secret.mp4'));
@@ -395,6 +398,54 @@ function buildOffers(dir) {
   document.title += ' (played)';
 })();
 </script></body>`
+  );
+}
+
+// A consent dialog in a cross-site iframe (consent managers often are one) over
+// the whole page; the player starts only on a click on Play. Both buttons act
+// only on real (trusted) clicks and have colors of their own, so a test can
+// find them in a screenshot. ?frame=<url> names the dialog on the other site.
+export const CONSENT_BUTTON = [0, 200, 83]; // "Reject all"
+export const PLAY_BUTTON = [255, 0, 255];
+function buildConsent(dir) {
+  const d = (p) => path.join(dir, p);
+  fs.mkdirSync(d('consent'), { recursive: true });
+  fs.copyFileSync(d('sample.mp4'), d('consent/video.mp4'));
+  const rgb = ([r, g, b]) => `rgb(${r},${g},${b})`;
+  const button = 'font:24px sans-serif;width:220px;height:80px;border:0;color:#000';
+  fs.writeFileSync(
+    d('consent/frame.html'),
+    `<!DOCTYPE html><html><head><title>Consent</title></head><body style="margin:0;padding:24px;background:#fff;font-family:sans-serif">
+<p style="margin:0 0 16px">We and our partners use cookies.</p>
+<button id="reject" style="${button};background:${rgb(CONSENT_BUTTON)}">Reject all</button>
+<script>
+  document.getElementById('reject').addEventListener('click', (e) => parent.postMessage(e.isTrusted ? 'consent:rejected' : 'consent:untrusted', '*'));
+</script></body></html>`
+  );
+  fs.writeFileSync(
+    d('consent/index.html'),
+    `<!DOCTYPE html><html><head><title>Consent: asked</title></head><body style="margin:0;font-family:sans-serif">
+<h1 style="margin:16px">A page behind a consent dialog</h1>
+<div id="player" style="position:absolute;left:160px;top:260px;width:480px;height:270px;background:#222">
+  <button id="play" style="${button};position:absolute;left:130px;top:95px;background:${rgb(PLAY_BUTTON)}">Play</button>
+</div>
+<div id="overlay" style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:10">
+  <iframe id="dialog" style="position:absolute;left:360px;top:140px;width:420px;height:200px;border:0"></iframe>
+</div>
+<script>
+  document.getElementById('dialog').src = new URLSearchParams(location.search).get('frame') || 'frame.html';
+  addEventListener('message', (e) => {
+    if (e.data === 'consent:rejected') document.getElementById('overlay').remove();
+    document.title = 'Consent: ' + e.data.slice(8);
+  });
+  document.getElementById('play').addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    const v = document.createElement('video');
+    Object.assign(v, { src: 'video.mp4', width: 480, autoplay: true, controls: true });
+    document.getElementById('player').replaceChildren(v);
+    document.title = 'Consent: playing';
+  });
+</script></body></html>`
   );
 }
 

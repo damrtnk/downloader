@@ -3,6 +3,7 @@
 //   node test/real.mjs <page-url> ...     try the pages given
 //   node test/real.mjs --list            the list in test/real-sites.json, as a table
 //   add --best to download the best quality (default: the lowest, to be quick)
+// Clicks in real-sites.json are in the hidden window's screenshot pixels (1280x800).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,10 +13,12 @@ import { connect, probe } from './mcp.test.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const best = args.includes('--best');
-// --list runs test/real-sites.json and prints a table; otherwise the URLs given.
+// --list runs test/real-sites.json and prints a table; otherwise the URLs given
+// (a URL that is in the list keeps its clicks from there).
+const list = JSON.parse(fs.readFileSync(path.join(root, 'test/real-sites.json'), 'utf8'));
 const sites = args.includes('--list')
-  ? JSON.parse(fs.readFileSync(path.join(root, 'test/real-sites.json'), 'utf8'))
-  : args.filter((a) => !a.startsWith('--')).map((url) => ({ name: url, url }));
+  ? list
+  : args.filter((a) => !a.startsWith('--')).map((url) => list.find((s) => s.url === url) ?? { name: url, url });
 if (!sites.length) {
   console.error('usage: node test/real.mjs [--list] [--best] [<page-url> ...]');
   process.exit(2);
@@ -36,7 +39,10 @@ for (const [i, site] of sites.entries()) {
   try {
     let r = await call('open_page', { url: site.url, wait_seconds: 8 });
     if (r.isError) throw new Error(String(r.data).slice(0, 80));
-    if (site.click) r = await call('click', { x: site.click[0], y: site.click[1], wait_seconds: 6 });
+    // "click": [x, y], or several: [[x, y], ...] in order (e.g. a consent button, then Play);
+    // "wait": seconds after the last click (default 6; longer when a pre-roll ad plays first).
+    const clicks = !site.click ? [] : Array.isArray(site.click[0]) ? site.click : [site.click];
+    for (const [n, [x, y]] of clicks.entries()) r = await call('click', { x, y, wait_seconds: n === clicks.length - 1 ? (site.wait ?? 6) : 3 });
     const shot = await call('screenshot');
     if (!shot.isError) fs.writeFileSync(path.join(root, `.proof/real/${String(i + 1).padStart(2, '0')}.png`), Buffer.from(shot.data.data, 'base64'));
     const videos = r.data.videos;

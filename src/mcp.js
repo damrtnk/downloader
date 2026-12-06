@@ -5,6 +5,7 @@ import { app } from 'electron';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { click } from './click.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const json = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
@@ -143,7 +144,10 @@ export async function startMcp(api) {
         if (!img) await sleep(300);
       }
       if (!img) return fail(`Could not take a screenshot (${lastError}). Try again in a moment.`);
-      if (img.getSize().width !== width) img = img.resize({ width });
+      // A shown window's capture is in screen pixels (2x on a HiDPI screen): scale it to
+      // the page's. The offscreen page paints at 1 pixel per page pixel already, and
+      // at its own size (the window's, not the view's), so it is left as it is.
+      if (!api.offscreen && img.getSize().width !== width) img = img.resize({ width });
       return { content: [{ type: 'image', data: img.toPNG().toString('base64'), mimeType: 'image/png' }] };
     }
   );
@@ -160,12 +164,11 @@ export async function startMcp(api) {
       },
     },
     async ({ x, y, wait_seconds }) => {
-      const wc = view.webContents;
-      x = Math.round(x);
-      y = Math.round(y);
-      wc.sendInputEvent({ type: 'mouseMove', x, y });
-      wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
-      wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+      try {
+        await click(view.webContents, x, y);
+      } catch (e) {
+        return fail(`Could not click: ${e.message}`);
+      }
       await sleep(wait_seconds * 1000);
       const s = api.state();
       return json({ url: s.url, title: s.title, videos: s.videos });
