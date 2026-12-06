@@ -111,6 +111,15 @@ Sources: electron.build (multi-platform-build, code-signing-mac, appimage), gith
 - The window's icon on Linux comes from `BrowserWindow({ icon })` (`src/icon.png`); `desktopName` plus `linux.syncDesktopName` make the window's app_id `downloader`, matching the .deb's `downloader.desktop`. Proof without a desktop screenshot (GNOME refuses scripted screenshots: "Screenshot is not allowed"): run the app under Xwayland (`--ozone-platform=x11`) and read `_NET_WM_ICON` with `xprop -len 10000000` (the default length cuts the 256 px icon short).
 - Sizes: AppImage 141.8 MB, .deb 121.1 MB; ffmpeg alone is 80 MB of that.
 
+### 2026-12-06 — Task 2.2 (the landing page, looks)
+
+- The site lives in `site/`, its own npm project: `site/public/` is what the Worker serves (plain HTML, CSS, a few lines of JS; Inter copied from the blog, `/fonts/`), so `package.json`, `wrangler.jsonc` and the tests are never served. `site/.node-version` says 24; the repo root has none yet (2.5: Cloudflare may read either, `NOTES.md` research).
+- New dev dependency in `site/`: wrangler 4.171.0, because the recipe deploys with it (`npx wrangler dev` / `deploy`). It prints that it sends anonymous telemetry; `WRANGLER_SEND_METRICS=false` turns that off.
+- `npm test` in `site/` (`test/check.mjs`, no dependency) checks every page without a browser: download links, nothing loaded from another site, and contrast. For contrast to be checkable statically, the stylesheets follow a naming rule (written at the top of the test): colors only as hex custom properties in `:root` (and the dark `@media` block), `--fg*` text on `--bg*` backgrounds (every pair checked), `--on-<x>…` text on `--fill-<x>` surfaces, no color written anywhere else, no opacity/filter. Proven to fail on a wrong release link, a Google Fonts stylesheet, a written-out color and gray text (2.85:1).
+- The screenshots and a rendered contrast check (every text node's color against its real background, in Chromium) came from a throwaway Playwright script in the session scratchpad; it found nothing the static check missed.
+- `overflow-wrap: anywhere` breaks a command after any hyphen, `--mcp` included; `break-word` is kinder. A grid column of `1fr` grows to fit a long unbroken path (390 px overflow); `minmax(0, 1fr)` doesn't.
+- Windows install folder, read from electron-builder's source (`getWindowsInstallationDirName`): a one-click per-user NSIS install goes to `%LOCALAPPDATA%\Programs\<package name>`, so `…\Programs\downloader\Downloader.exe` (lowercase folder, productName exe). Unproven until a Windows runner installs it (2.4).
+
 ## Ideas
 
 - Plain AES-128 encrypted HLS (no DRM): decide whether it is legal to support.

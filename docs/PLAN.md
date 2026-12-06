@@ -3,7 +3,7 @@
 ## Now
 
 - Working on: Milestone 2
-- Stopped at: 2.1 done, 2026-12-06
+- Stopped at: 2.2, five looks built (`site/public/looks/`, screenshots in `.proof/2.2/`), waiting for my pick, 2026-12-06
 - Next: 2.2 the landing page (stops for my pick of the look), then 2.3–2.5 (stops before going public, the first release and at YOUR STEP)
 
 ## Format
@@ -72,6 +72,7 @@ Decided 2026-12-06 (planning): fully open source, the repo goes public. The READ
   - What: a GitHub Actions workflow builds on three runners. Linux x64 builds the two Linux files. Windows x64 builds `downloader-windows-x64-setup.exe`, an unsigned installer. macOS arm64 builds `downloader-macos-arm64.dmg`, signed ad hoc. Each runner smoke-tests the app it built: over MCP the app opens the local test site and downloads an MP4, an HLS and a DASH video, which play. Each runner also takes a screenshot of the app's window. A run started by hand only tests. Pushing the tag `v0.1.0` also publishes the four files as a GitHub Release (**the first public release**, asked together with going public in 2.3).
   - Done when: a run started by hand passes on all three runners; the three window screenshots are saved in `.proof/2.4/`; release v0.1.0 lists the four files; `curl -sIL` on each `releases/latest/download/<file>` link ends in `200` with that file's size; the AppImage downloaded from the release passes the MCP test on this machine.
   - Note from 2.1: `electron-builder.yml` already has the Windows (nsis x64) and macOS (dmg arm64, `identity: "-"`) targets and file names; `npm run dist` builds the targets of the system it runs on, then prints the files and sizes. `publish: null` (no update feed), so the release is published another way (e.g. `gh release create`). `npm run test:dist` sets `DOWNLOADER_APP` the POSIX way; on Windows set the env var in the workflow and point it at the installed or unpacked app (`dist/win-unpacked/Downloader.exe`, `dist/mac-arm64/Downloader.app/Contents/MacOS/Downloader`). The safety test's sandbox and connection checks read `/proc` and `ss`, so they are Linux only. The proof screenshot came from a throwaway script (CDP capture of the window plus `_NET_WM_ICON` via xprop under Xwayland, `NOTES.md`).
+  - Note from 2.2: the landing page's agent commands assume the installed app lives at `%LOCALAPPDATA%\Programs\downloader\Downloader.exe` (Windows, from electron-builder's source) and `/Applications/Downloader.app/Contents/MacOS/Downloader` (macOS), and that `--mcp` works over stdio there. Check both on the runners and fix the page if either differs.
 - [ ] 2.5 The page goes live on downloader.damrtnk.com
   - What: the Worker `downloader` serves `site/`, following recipe `cloudflare-static-site.md` plus a Root directory, which the recipe hasn't used yet. **First public deploy of this subdomain**: asked again first.
   - **YOUR STEP** (about 10 minutes, in a browser logged into GitHub as `damrtnk`; Claude checks these clicks against Cloudflare's docs before giving them to you):
@@ -82,6 +83,7 @@ Decided 2026-12-06 (planning): fully open source, the repo goes public. The READ
     5. The Worker → **Settings** → **Build** → **Build watch paths** → include `site/*` → **Save**, so changes that touch only the app don't rebuild the site.
     6. Tell Claude "connected". Claude reads the build itself with the read token.
   - Done when: https://downloader.damrtnk.com answers with a valid certificate and shows the page (screenshots at 390 and 1280 px); every download link on the live page ends at its file (`200`); a push to `main` that changes the page goes live with no manual step; the build log shows Node 24.
+  - Note from 2.2: Root directory `site`; the served files are `site/public/` (`assets.directory` in `site/wrangler.jsonc`), the build command `npm test` runs `site/test/check.mjs`. `site/.node-version` and `site/package.json` (`packageManager` npm@11.19.0) exist; the repo root has no `.node-version` yet.
 - [ ] 2.6 Recipes
   - What: `cloudflare-static-site.md` gets what this milestone proved: a subdomain, a site in a subfolder with a Root directory, and a site of plain files whose only build step is its tests. A new recipe, `electron-release.md`, covers unsigned desktop builds for Linux, Windows and macOS on GitHub Actions, smoke-tested on each runner and published as a GitHub Release whose download links never change. The `verifier` checks both recipes; I get one line on each.
   - Done when: the verifier reports every step as used here or marked (unproven); both recipes are in the cookbook table and committed in the system repo.

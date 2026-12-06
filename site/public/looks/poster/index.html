@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Downloader: save the videos you can play</title>
+<meta name="description" content="A free, open-source desktop browser that downloads the videos a page plays. You click, or your AI agent does, over MCP.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/inter-4.1-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="../os.js" defer></script>
+</head>
+<body>
+<header class="hero">
+  <div class="inner">
+    <nav class="top"><a class="name" href="#">Downloader</a><span><a href="#agents">Agents</a><a href="https://github.com/damrtnk/downloader">GitHub</a></span></nav>
+    <div class="poster">
+      <svg class="arrow" viewBox="26 18 48 62" aria-hidden="true"><path d="M42 18h16v32h16L50 80 26 50h16z"/></svg>
+      <div>
+        <h1>A desktop browser that downloads the videos a page plays. You click, or your AI agent does.</h1>
+        <p class="facts">Free and open source. Plain files, HLS and DASH. No account, no ads, nothing phones home.</p>
+        <p class="jump"><a data-os="linux" href="#linux">Linux</a><a data-os="windows" href="#windows">Windows</a><a data-os="macos" href="#macos">macOS</a></p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="cards" aria-label="Downloads">
+  <article id="linux" data-os="linux">
+    <h2>Linux</h2>
+    <p class="sub">x64. The .deb for Ubuntu, Debian, Mint and Pop!_OS; the AppImage for the rest.</p>
+    <p class="buttons">
+      <a class="dl" href="https://github.com/damrtnk/downloader/releases/latest/download/downloader-linux-x64.deb">Download .deb</a>
+      <a class="dl alt" href="https://github.com/damrtnk/downloader/releases/latest/download/downloader-linux-x64.AppImage">AppImage</a>
+    </p>
+    <h3>Install</h3>
+    <pre><code>sudo apt install ./downloader-linux-x64.deb</code></pre>
+    <p>Then open Downloader from your apps. Or the AppImage:</p>
+    <pre><code>chmod +x downloader-linux-x64.AppImage
+./downloader-linux-x64.AppImage</code></pre>
+    <p>It won't start without Chromium's sandbox, and Ubuntu 24.04 and later block that sandbox for AppImages. On Ubuntu, take the .deb.</p>
+    <h3>Add to your agent</h3>
+    <pre><code>claude mcp add downloader -- downloader --mcp</code></pre>
+    <p class="small">AppImage: <code>claude mcp add downloader -- /path/to/downloader-linux-x64.AppImage --mcp</code></p>
+  </article>
+
+  <article id="windows" data-os="windows">
+    <h2>Windows</h2>
+    <p class="sub">Windows 10 and 11, x64. Unsigned.</p>
+    <p class="buttons"><a class="dl" href="https://github.com/damrtnk/downloader/releases/latest/download/downloader-windows-x64-setup.exe">Download installer</a></p>
+    <h3>Install</h3>
+    <ol>
+      <li>Run <code>downloader-windows-x64-setup.exe</code>.</li>
+      <li>SmartScreen says “Windows protected your PC”. Click <b>More info</b>, then <b>Run anyway</b>.</li>
+    </ol>
+    <p>Smart App Control blocks unsigned apps, with no exception for a single app. If it's on, the only way is to turn it off for the whole system (Windows Security → App &amp; browser control). Your call.</p>
+    <h3>Add to your agent</h3>
+    <p class="small">In PowerShell:</p>
+    <pre><code>claude mcp add downloader -- "$env:LOCALAPPDATA\Programs\downloader\Downloader.exe" --mcp</code></pre>
+  </article>
+
+  <article id="macos" data-os="macos">
+    <h2>macOS</h2>
+    <p class="sub">Apple Silicon (M1 and later). Unsigned.</p>
+    <p class="buttons"><a class="dl" href="https://github.com/damrtnk/downloader/releases/latest/download/downloader-macos-arm64.dmg">Download .dmg</a></p>
+    <h3>Install</h3>
+    <ol>
+      <li>Open the .dmg and drag Downloader to Applications.</li>
+      <li>Open it. macOS says Apple could not verify it is free of malware. Click <b>Done</b>.</li>
+      <li>System Settings → Privacy &amp; Security, scroll down, click <b>Open Anyway</b> and confirm.</li>
+    </ol>
+    <p>Right-click → Open no longer gets past this since macOS 15.</p>
+    <h3>Add to your agent</h3>
+    <pre><code>claude mcp add downloader -- /Applications/Downloader.app/Contents/MacOS/Downloader --mcp</code></pre>
+  </article>
+</section>
+<p class="after">No Intel Mac or ARM Linux build yet. <b>Why unsigned?</b> Signing costs about $99 a year per system. Downloader is free, so it isn't signed. The source is open: read it, or build it yourself.</p>
+
+<section id="agents" class="band">
+  <h2>Built for agents</h2>
+  <div>
+    <p>Downloader is also an MCP server. Your agent opens a page, sees what plays and downloads it, with the window hidden. The command for your system is in its card above.</p>
+    <p>Tools: <code>open_page</code>, <code>list_videos</code>, <code>download_video</code>, <code>download_status</code>, <code>screenshot</code>, <code>click</code>, <code>show_window</code>. A site needs a login? <code>show_window</code> opens the window, you log in once, and it sticks. Files go to your Downloads folder.</p>
+    <p>Any other MCP client works the same way: start the app with <code>--mcp</code> and it speaks MCP over stdio.</p>
+  </div>
+</section>
+
+<section id="limits" class="band">
+  <h2>What it won't do</h2>
+  <div>
+    <p><b>Break DRM.</b> If a video is DRM-protected (Widevine, PlayReady, FairPlay), Downloader says so and stops. There is no code that fetches keys or decrypts anything. Vimeo uses DRM even on free videos, so Vimeo is out.</p>
+    <p><b>Link to piracy.</b> No site list, no search, no links to places that host stolen stuff. It saves what you can already play in its window.</p>
+    <p>What you do with the files is between you and the law where you live.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100"/><path d="M42 18h16v32h16L50 80 26 50h16z"/></svg>
+  <a href="https://github.com/damrtnk/downloader">Source on GitHub</a>
+  <a href="https://github.com/damrtnk/downloader/blob/main/LICENSE">MIT license</a>
+  <span>by <a href="https://damrtnk.com">damrtnk</a></span>
+</footer>
+</body>
+</html>

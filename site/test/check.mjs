@@ -240,7 +240,7 @@ for (const page of pages) {
     if (!FILES.includes(file)) fail(page, `download link ${link} is not ${RELEASES}<one of the four build files>`);
   }
   if (landing.includes(page)) {
-    const linked = new Set(downloadLinks.map((l) => l.slice(RELEASES.length)));
+    const linked = new Set(downloadLinks.filter((l) => l.startsWith(RELEASES)).map((l) => l.slice(RELEASES.length)));
     const missing = FILES.filter((f) => !linked.has(f));
     if (missing.length) fail(page, `no download link for ${missing.join(', ')}`);
     // File names in the text (install commands) are the real ones too.

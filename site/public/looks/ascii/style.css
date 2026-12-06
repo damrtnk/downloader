@@ -161,7 +161,7 @@ b { font-weight: 700; color: var(--fg); }
 @media (max-width: 860px) {
   body { padding: 0 18px; }
   .hero { grid-template-columns: 1fr; gap: 32px; padding-top: 32px; }
-  .art { justify-self: center; font-size: 10.5px; padding: 12px 14px; }
+  .art { justify-self: center; font-size: min(15px, calc((100vw - 64px) / 27.2)); padding: 12px 14px; }
   .arrow { inset: 12px 14px; }
   h1 { font-size: 1.15rem; padding-left: 0; }
   .lead p, .downloads, dl, .body, .why { padding-left: 0; }
