@@ -99,6 +99,18 @@ Downloaded from 9 of 10 pages; the 10th is DRM-protected and refused on purpose.
 
 Sources: electron.build (multi-platform-build, code-signing-mac, appimage), github.com/eugeneware/ffmpeg-static, docs.github.com (github-hosted-runners, about-releases, linking-to-releases), support.apple.com (mchleab3a043), support.microsoft.com (Smart App Control FAQ), electron-builder `templates/linux/after-install.tpl`, developers.cloudflare.com (workers/ci-cd/builds configuration, advanced-setups, build-watch-paths; workers/platform/limits).
 
+### 2026-12-06 — Task 2.1 (Linux builds)
+
+- New dev dependency: electron-builder 26.18.0, because it builds every installer the plan needs (AppImage, .deb, a Windows installer, a macOS .dmg with an ad hoc signature) from one config, `electron-builder.yml`. Electron moved to devDependencies: electron-builder refuses it among the dependencies.
+- The research note above was wrong on one point: electron-builder 26.18.0's default AppImage runtime is the legacy one ("0.0.0"), which needs libfuse2 (not installed on Ubuntu 24.04 by default) and puts `--no-sandbox` into its desktop entry. `toolsets.appimage: "1.0.3"` (marked beta, runtime 20251108) gives a static runtime (`file`: static-pie, no `libfuse.so.2` inside) and a desktop entry without `--no-sandbox`.
+- Both runtimes share one launcher (AppRun) that adds `--no-sandbox` by itself when `unshare -Ur true` fails, which is what Ubuntu 24.04's AppArmor rule causes. The app now refuses to start with `--no-sandbox` and says to install the .deb (its post-install script installs an AppArmor profile, and makes `chrome-sandbox` SUID where user namespaces are missing). So the AppImage won't start on Ubuntu 24.04+; untested there, only on Fedora.
+- Electron phoned home: the spell checker downloaded `en-us-10-2.bdic` from redirector.gvt1.com (Google) at every start, found by a new safety check that lists the app's connections. `setSpellCheckerEnabled(false)` alone did not stop it; `setSpellCheckerLanguages([])` did. The net log (`--log-net-log=<file>`, flushed only on a clean quit) is the way to see such requests.
+- Sandbox proof on Linux: every page process (`--type=renderer`) has `Seccomp: 2` in `/proc/<pid>/status`. Processes forked from the zygote rewrite their command line as one space-separated string, so `/proc/<pid>/cmdline` must be searched as text, not split on NUL.
+- In the package ffmpeg lives in `resources/app.asar.unpacked/node_modules/ffmpeg-static/` with `ffmpeg.LICENSE` and `ffmpeg.README`; `src/segments.js` rewrites the path from `app.asar` to `app.asar.unpacked`. The HLS and DASH downloads of `npm run test:dist` prove it runs.
+- Building the .deb on Fedora: electron-builder's bundled fpm (Ruby) needs `libcrypt.so.1`, which Fedora 45 doesn't install. Proper fix: `sudo dnf install libxcrypt-compat`. Done here without sudo: `dnf download libxcrypt-compat`, then `libcrypt.so.1` copied into `~/.cache/electron-builder/fpm@2.1.4/<fpm folder>/ruby-3.4.3-portable/lib/` (lost if that cache is cleared). Ubuntu runners have the library.
+- The window's icon on Linux comes from `BrowserWindow({ icon })` (`src/icon.png`); `desktopName` plus `linux.syncDesktopName` make the window's app_id `downloader`, matching the .deb's `downloader.desktop`. Proof without a desktop screenshot (GNOME refuses scripted screenshots: "Screenshot is not allowed"): run the app under Xwayland (`--ozone-platform=x11`) and read `_NET_WM_ICON` with `xprop -len 10000000` (the default length cuts the 256 px icon short).
+- Sizes: AppImage 141.8 MB, .deb 121.1 MB; ffmpeg alone is 80 MB of that.
+
 ## Ideas
 
 - Plain AES-128 encrypted HLS (no DRM): decide whether it is legal to support.
