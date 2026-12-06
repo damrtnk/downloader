@@ -3,8 +3,8 @@
 ## Now
 
 - Working on: Milestone 2
-- Stopped at: 2.2, look "mark" picked and refined as `site/public/index.html`, 2026-12-06 (not ticked yet)
-- Next: 2.2 the landing page (stops for my pick of the look), then 2.3–2.5 (stops before going public, the first release and at YOUR STEP)
+- Stopped at: 2.2 done, 2026-12-06
+- Next: 2.3 README and the history scan (stops before the repo goes public; asks together about the first release in 2.4), then 2.4, 2.5 (YOUR STEP), 2.6
 
 ## Format
 
@@ -60,7 +60,7 @@ Decided 2026-12-06 (planning): fully open source, the repo goes public. The READ
 - [x] 2.1 Linux builds, tested as installed (2026-12-06: AppImage 141.8 MB, .deb 121.1 MB; 40 checks pass against the AppImage)
   - What: electron-builder packs the app as "Downloader" into `downloader-linux-x64.AppImage` and `downloader-linux-x64.deb`. Icon: the brand's purple square (`#4B2A85`) with a white down arrow. The bundled ffmpeg works inside the package, with its license file next to it. The installed app runs as an MCP server with `--mcp`. No auto-update, and nothing phones home.
   - Done when: `npm run dist` prints the two files and their sizes. `npm test` passes against the built AppImage instead of the source: MCP downloads of an MP4, an HLS and a DASH video play (ffprobe); the login, safety (sandbox on) and window tests pass. A screenshot shows the AppImage's window and its icon.
-- [ ] 2.2 The landing page: one simple screen, local
+- [x] 2.2 The landing page: one simple screen, local (2026-12-06: look "mark" picked in round 2; site tests 8 checks; one screen at both sizes)
   - What: a static page in `site/` (served from `site/public/`): plain HTML, CSS and at most a little JavaScript of its own, nothing loaded from another site. US English in my voice (`~/Projects/damrtnk/brand/voice.md`). It only presents the product and sends people to GitHub: the name, what the app does in one line, at most a picture of the app and a line or two more, and one main link to github.com/damrtnk/downloader (downloads, install steps, agent commands and source are there). Insanely simple: no cards, no download buttons, no install steps, little text; the whole page fits on one screen at 1280×800 and 390×844, or nearly. Round 1 (5 looks with the full content) was rejected as AI slop. Round 2: Claude makes 2–3 such variants, iterates each through screenshots and self-critique, and I pick one (a stop). The others are deleted, and only the picked one is refined. `site/wrangler.jsonc` claims `downloader.damrtnk.com` (recipe `cloudflare-static-site.md`).
   - Done when: screenshots of each round-2 variant at 390×844 and 1280×800 (light and dark if it has both) are in `.proof/2.2/round2/`; after my pick only that page is left in `site/public/`. `npm test` in `site/` passes. It checks that the main link goes to https://github.com/damrtnk/downloader, that nothing loads from another site, the contrast, and that the page fits on one screen at both sizes (or says how far it scrolls). `npx wrangler dev` serves the page.
   - Note from 2.1: the AppImage refuses to start without Chromium's sandbox, so it won't run on Ubuntu 24.04 and later (their AppArmor rule blocks the sandbox for AppImages); the install steps send Ubuntu users to the .deb (decided by me 2026-12-06: keep the sandbox, no start without it). MCP commands: `claude mcp add downloader -- /path/to/downloader-linux-x64.AppImage --mcp`; after the .deb: `claude mcp add downloader -- downloader --mcp`.
