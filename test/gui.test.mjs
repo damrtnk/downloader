@@ -48,6 +48,61 @@ export async function captureTarget(port, urlPrefix) {
   return Buffer.from(data, 'base64');
 }
 
+// A DevTools session on the page view (found by URL), for what Playwright
+// cannot reach there: reading the page, clicking in it, answering requests.
+export async function pageSession(port, urlPrefix) {
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const t = targets.find((x) => x.type === 'page' && x.url.startsWith(urlPrefix));
+  if (!t) throw new Error(`no page target for ${urlPrefix}`);
+  const ws = new WebSocket(t.webSocketDebuggerUrl);
+  await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = j)));
+  let id = 0;
+  const waiting = new Map();
+  const listeners = [];
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.id && waiting.has(msg.id)) {
+      const { resolve, reject } = waiting.get(msg.id);
+      waiting.delete(msg.id);
+      msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
+    } else if (msg.method) listeners.forEach((f) => f(msg));
+  };
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      waiting.set(++id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  return {
+    send,
+    on: (f) => listeners.push(f),
+    // Runs an expression in the page; retries while the page is between loads.
+    async evaluate(expression) {
+      for (let i = 0; ; i++) {
+        try {
+          const r = await send('Runtime.evaluate', { expression, returnByValue: true });
+          if (!r.exceptionDetails) return r.result.value;
+          if (i >= 20) throw new Error(r.exceptionDetails.text);
+        } catch (e) {
+          if (i >= 20) throw e;
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    },
+    close: () => ws.close(),
+  };
+}
+
+// Waits until the page view shows a URL that passes the test; returns it.
+export async function waitForPage(port, test, timeout = 20000) {
+  for (const end = Date.now() + timeout; Date.now() < end; ) {
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const t = targets.find((x) => x.type === 'page' && !x.url.startsWith('file:') && test(x.url));
+    if (t) return t.url;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error('the page view never showed the expected page');
+}
+
 // Starts the window app with the Chromium debugging port open, and connects
 // Playwright to it over CDP (Playwright's own Electron launcher hangs on this app).
 export async function launch(env) {
@@ -117,6 +172,70 @@ export async function run() {
     );
     await windowShot(app, site.url, path.join(proof, 'gui-downloaded.png'));
     check('screenshots saved: .proof/gui-found.png, .proof/gui-downloaded.png', () => assert.ok(fs.existsSync(path.join(proof, 'gui-downloaded.png'))));
+
+    // 2.7: the address bar takes search words or an address. Requests to
+    // DuckDuckGo and example.org are answered here by stand-in pages, so this
+    // part needs no internet; test/search-real.mjs tries the real DuckDuckGo.
+    const shots = path.join(proof, '2.7');
+    fs.mkdirSync(shots, { recursive: true });
+    const local = new URL(site.url);
+    const pageSes = await pageSession(app.port, site.url);
+    const answered = [];
+    pageSes.on(async (msg) => {
+      if (msg.method !== 'Fetch.requestPaused') return;
+      const url = msg.params.request.url;
+      answered.push(url);
+      const q = new URL(url).searchParams.get('q');
+      const html = url.startsWith('https://duckduckgo.com/')
+        ? `<!DOCTYPE html><title>${q} at DuckDuckGo</title><body style="font-family:sans-serif"><p>Stand-in for DuckDuckGo's results for <b id="q">${q}</b></p>` +
+          `<h3><a class="result" href="${site.url}?from=search">Test videos</a></h3><p>${site.url}?from=search</p></body>`
+        : `<!DOCTYPE html><title>Example Domain (stand-in)</title><body style="font-family:sans-serif"><h1>Example Domain</h1><p>Stand-in page for ${url}</p></body>`;
+      await pageSes.send('Fetch.fulfillRequest', {
+        requestId: msg.params.requestId,
+        responseCode: 200,
+        responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }],
+        body: Buffer.from(html).toString('base64'),
+      });
+    });
+    await pageSes.send('Fetch.enable', { patterns: [{ urlPattern: 'https://duckduckgo.com/*' }, { urlPattern: 'https://example.org/*' }] });
+    const type = async (text) => {
+      await page.fill('#url', text);
+      await page.press('#url', 'Enter');
+    };
+
+    const placeholder = await page.getAttribute('#url', 'placeholder');
+    check(`the address bar's placeholder says "${placeholder}"`, () => assert.equal(placeholder, 'Search or enter address'));
+    await type('nasa launch video');
+    const results = await waitForPage(app.port, (u) => u.startsWith('https://duckduckgo.com/'));
+    const shown = await pageSes.evaluate("document.querySelector('#q')?.textContent");
+    check(`"nasa launch video" + Enter opens ${results} (results for "${shown}")`, () =>
+      assert.ok(results === 'https://duckduckgo.com/?q=nasa+launch+video' && shown === 'nasa launch video')
+    );
+    await windowShot(app, results, path.join(shots, 'search-results.png'));
+
+    await pageSes.evaluate("document.querySelector('a.result').click(), true");
+    const opened = await waitForPage(app.port, (u) => u.startsWith(site.url));
+    await page.waitForFunction(() => document.querySelectorAll('.item').length === 8, null, { timeout: 15000 });
+    check(`clicking a result opens that page (${opened}) and its 8 videos are listed`, () => assert.equal(opened, `${site.url}?from=search`));
+    await windowShot(app, opened, path.join(shots, 'result-opened.png'));
+
+    await type('example.org');
+    const ex = await waitForPage(app.port, (u) => u.includes('example.org'));
+    check(`"example.org" opens as an address: ${ex}`, () => assert.equal(ex, 'https://example.org/'));
+    await windowShot(app, ex, path.join(shots, 'address-example-org.png'));
+
+    await type(`localhost:${local.port}`);
+    const lh = await waitForPage(app.port, (u) => u.startsWith('http://localhost'));
+    await page.waitForFunction(() => document.querySelectorAll('.item').length === 8, null, { timeout: 15000 });
+    check(`"localhost:${local.port}" opens as an address: ${lh}, 8 videos listed`, () => assert.equal(lh, `http://localhost:${local.port}/`));
+    await windowShot(app, lh, path.join(shots, 'address-localhost.png'));
+    check(`stand-in pages answered only DuckDuckGo and example.org (${answered.length} requests)`, () =>
+      assert.ok(answered.length >= 2 && answered.every((u) => /^https:\/\/(duckduckgo\.com|example\.org)\//.test(u)))
+    );
+    pageSes.close();
+    check('screenshots saved: .proof/2.7/search-results.png, result-opened.png, address-example-org.png, address-localhost.png', () =>
+      assert.ok(['search-results', 'result-opened', 'address-example-org', 'address-localhost'].every((f) => fs.existsSync(path.join(shots, `${f}.png`))))
+    );
   } finally {
     await app.browser.close().catch(() => {});
     await new Promise((r) => {

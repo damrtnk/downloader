@@ -7,6 +7,7 @@ import { app, BrowserWindow, WebContentsView, session, ipcMain, dialog } from 'e
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Core } from './core.js';
+import { addressOrSearch } from './address.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MCP = process.argv.includes('--mcp');
@@ -216,7 +217,12 @@ app.whenReady().then(async () => {
 
   // Only the app's own UI may use its controls.
   const fromUi = (e) => e.sender === win.webContents && e.senderFrame?.url.startsWith('file:');
-  ipcMain.handle('navigate', (e, url) => (fromUi(e) ? api.openPage(url).catch((err) => ({ error: err.message })) : null));
+  // The address bar takes an address or search words; the MCP tool open_page takes addresses only.
+  ipcMain.handle('navigate', (e, text) => {
+    if (!fromUi(e)) return null;
+    const url = addressOrSearch(text);
+    return url ? api.openPage(url).catch((err) => ({ error: err.message })) : null;
+  });
   ipcMain.handle('download', (e, id, quality) => {
     if (!fromUi(e)) return null;
     try {
