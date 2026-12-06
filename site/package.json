@@ -1,0 +1,15 @@
+{
+  "name": "downloader-site",
+  "private": true,
+  "description": "The landing page of downloader.damrtnk.com: static files in public/, served by a Cloudflare Worker.",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "npm@11.19.0",
+  "scripts": {
+    "test": "node test/check.mjs",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
+  }
+}

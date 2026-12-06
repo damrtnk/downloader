@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Downloader: save the videos you can play</title>
+<meta name="description" content="A free, open-source desktop browser that downloads the videos a page plays. You click, or your AI agent does, over MCP.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/inter-4.1-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="../os.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="name" href="#"><svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100"/><path d="M42 18h16v32h16L50 80 26 50h16z"/></svg>Downloader</a>
+  <nav><a href="#install">Install</a><a href="#agents">Agents</a><a href="https://github.com/damrtnk/downloader">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>A desktop browser that downloads the videos a page plays. You click, or your AI agent does.</h1>
+  <p class="facts">Free and open source. Plain files, HLS and DASH. No account, no ads, nothing phones home.</p>
+  <ul class="downloads">
+    <li><a data-os="linux" href="https://github.com/damrtnk/downloader/releases/latest/download/downloader-linux-x64.deb"><b>Linux .deb</b><span>Ubuntu, Debian, Mint · x64</span></a></li>
+    <li><a data-os="linux" href="https://github.com/damrtnk/downloader/releases/latest/download/downloader-linux-x64.AppImage"><b>Linux AppImage</b><span>Other distros · x64</span></a></li>
+    <li><a data-os="windows" href="https://github.com/damrtnk/downloader/releases/latest/download/downloader-windows-x64-setup.exe"><b>Windows</b><span>Installer · x64 · unsigned</span></a></li>
+    <li><a data-os="macos" href="https://github.com/damrtnk/downloader/releases/latest/download/downloader-macos-arm64.dmg"><b>macOS</b><span>Apple Silicon · unsigned</span></a></li>
+  </ul>
+  <p class="small">No Intel Mac or ARM Linux build yet.</p>
+</section>
+
+<section id="install">
+  <h2>Install</h2>
+
+  <h3>Linux, .deb</h3>
+  <p>Ubuntu, Debian, Mint, Pop!_OS:</p>
+  <pre><code>sudo apt install ./downloader-linux-x64.deb</code></pre>
+  <p>Then open Downloader from your apps.</p>
+
+  <h3>Linux, AppImage</h3>
+  <pre><code>chmod +x downloader-linux-x64.AppImage
+./downloader-linux-x64.AppImage</code></pre>
+  <p>It won't start without Chromium's sandbox, and Ubuntu 24.04 and later block that sandbox for AppImages. On Ubuntu, take the .deb.</p>
+
+  <h3>Windows 10 and 11</h3>
+  <ol>
+    <li>Run <code>downloader-windows-x64-setup.exe</code>.</li>
+    <li>SmartScreen says “Windows protected your PC”. Click <b>More info</b>, then <b>Run anyway</b>.</li>
+  </ol>
+  <p>Smart App Control blocks unsigned apps, with no exception for a single app. If it's on, the only way is to turn it off for the whole system (Windows Security → App &amp; browser control). Your call.</p>
+
+  <h3>macOS, Apple Silicon</h3>
+  <ol>
+    <li>Open the .dmg and drag Downloader to Applications.</li>
+    <li>Open it. macOS says Apple could not verify it is free of malware. Click <b>Done</b>.</li>
+    <li>System Settings → Privacy &amp; Security, scroll down, click <b>Open Anyway</b> and confirm.</li>
+  </ol>
+  <p>Right-click → Open no longer gets past this since macOS 15.</p>
+
+  <p class="aside">Why unsigned? Signing costs about $99 a year per system. Downloader is free, so it isn't signed. The source is open: read it, or build it yourself.</p>
+</section>
+
+<section id="agents">
+  <h2>Agents</h2>
+  <p>Downloader is also an MCP server. Your agent opens a page, sees what plays and downloads it, with the window hidden. Add it to Claude Code:</p>
+
+  <h3>Linux, .deb</h3>
+  <pre><code>claude mcp add downloader -- downloader --mcp</code></pre>
+  <h3>Linux, AppImage</h3>
+  <pre><code>claude mcp add downloader -- /path/to/downloader-linux-x64.AppImage --mcp</code></pre>
+  <h3>Windows (PowerShell)</h3>
+  <pre><code>claude mcp add downloader -- "$env:LOCALAPPDATA\Programs\downloader\Downloader.exe" --mcp</code></pre>
+  <h3>macOS</h3>
+  <pre><code>claude mcp add downloader -- /Applications/Downloader.app/Contents/MacOS/Downloader --mcp</code></pre>
+
+  <p>Tools: <code>open_page</code>, <code>list_videos</code>, <code>download_video</code>, <code>download_status</code>, <code>screenshot</code>, <code>click</code>, <code>show_window</code>. A site needs a login? <code>show_window</code> opens the window, you log in once, and it sticks. Files go to your Downloads folder.</p>
+  <p>Any other MCP client works the same way: start the app with <code>--mcp</code> and it speaks MCP over stdio.</p>
+</section>
+
+<section id="limits">
+  <h2>What it won't do</h2>
+  <p><b>Break DRM.</b> If a video is DRM-protected (Widevine, PlayReady, FairPlay), Downloader says so and stops. There is no code that fetches keys or decrypts anything. Vimeo uses DRM even on free videos, so Vimeo is out.</p>
+  <p><b>Link to piracy.</b> No site list, no search, no links to places that host stolen stuff. It saves what you can already play in its window.</p>
+  <p>What you do with the files is between you and the law where you live.</p>
+</section>
+</main>
+
+<footer>
+  <p><a href="https://github.com/damrtnk/downloader">Source on GitHub</a> · <a href="https://github.com/damrtnk/downloader/blob/main/LICENSE">MIT license</a> · by <a href="https://damrtnk.com">damrtnk</a></p>
+</footer>
+</body>
+</html>

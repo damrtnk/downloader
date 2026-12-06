@@ -38,3 +38,6 @@ Thumbs.db
 .proof/
 test/.fixtures/
 dist/
+
+# Local files of wrangler dev (site/)
+.wrangler/
