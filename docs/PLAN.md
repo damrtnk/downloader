@@ -2,9 +2,9 @@
 
 ## Now
 
-- Working on: Milestone 1
-- Stopped at: all tasks of milestone 1 done, 2026-12-06
-- Next: the end check of milestone 1 (user), then `/milestone` for milestone 2 in a fresh session, then `/finish-milestone`
+- Working on: Milestone 2
+- Stopped at: milestone 2 planned, 2026-12-06
+- Next: `/finish-milestone` in a fresh session. It stops for me at the pick of the look (2.2), before going public and the first release (2.3, 2.4) and at YOUR STEP (2.5)
 
 ## Format
 
@@ -47,8 +47,42 @@ Goal: the app downloads from the sites where other tools fail: DASH streams, the
   - Done when: a page asking for the camera, microphone, location or notifications is refused (test page shows "denied"); a download the page starts by itself is not saved silently (agent mode: listed as found, not saved; window: not saved without a click); the app opens no network port (only stdin/stdout for MCP; checked with `ss`); pages get no access to the app or the computer (no Node.js in pages, sandbox on).
 - [x] 1.5 Real-site check (2026-12-06: 9 of 10 pages; the 10th, Vimeo, is DRM and refused; table in NOTES.md)
   - Done when: `node test/real.mjs --list` runs a list of about 10 public pages with video (no DRM, nothing pirated) and prints a table: page, found, downloaded, quality, length; the result is recorded in NOTES.md with the date.
-- End check: ask the agent in Claude Code to download from a page of your choice, one that needs a login if you have one, and play the file.
+- End check: moved into milestone 2's end check (2026-12-06): the installed app does the same.
 
 ## Milestone 2 — Downloadable
 
-Goal: people can install it: a Linux AppImage, unsigned Windows and macOS builds, and the download page on downloader.damrtnk.com (first public deploy).
+Goal: anyone can install the app from downloader.damrtnk.com: a Linux AppImage and .deb, an unsigned Windows installer and an unsigned macOS build for Apple Silicon. GitHub builds and tests each one on its own system and publishes them as a GitHub Release. The installed app works in its window and as an MCP server for agents. The repo goes public; its README is the main landing page. The site has its first public deploy.
+
+Checked 2026-12-06 (research in `NOTES.md`, "Research for milestone 2"): git clean and in sync with `origin`; Node 24.21.0, npm 11.19.0; electron-builder 26.18.0 is current. `downloader.damrtnk.com` has no DNS record. The repo `damrtnk/downloader` is private and has no LICENSE file (`package.json` says MIT). Its 13 commits carry the author name "david" with GitHub's no-reply address. Windows and macOS builds need their own systems, so GitHub Actions builds each on its own runner: `ubuntu-24.04`, `windows-latest`, `macos-latest` (arm64). That is free for public repos. Workers static assets take files up to 25 MiB, so the installers live on GitHub Releases (up to 2 GiB a file, no bandwidth limit). The page links to `releases/latest/download/<file>`, which always points at the newest release. Workers Builds can build from a subfolder (Settings → Build → Root directory). electron-builder does not sign by default; `mac.identity: "-"` signs ad hoc, so macOS offers "Open Anyway" and doesn't call the app "damaged". The right-click → Open bypass is gone since macOS 15. Windows: SmartScreen gives "More info → Run anyway", but Smart App Control blocks unsigned apps with no bypass. An AppImage may hit Ubuntu 24.04's sandbox restriction; the .deb installs an AppArmor profile, so it works there with the sandbox on.
+
+Decided 2026-12-06 (planning): fully open source, the repo goes public. The README on GitHub is the main landing page; the site is a landing page in the spirit of ghostty.org, which I like, never a copy of it. The commits keep the author name "david". Linux gets both an AppImage and a .deb. A new recipe for desktop releases is OK (2.6).
+
+- [ ] 2.1 Linux builds, tested as installed
+  - What: electron-builder packs the app as "Downloader" into `downloader-linux-x64.AppImage` and `downloader-linux-x64.deb`. Icon: the brand's purple square (`#4B2A85`) with a white down arrow. The bundled ffmpeg works inside the package, with its license file next to it. The installed app runs as an MCP server with `--mcp`. No auto-update, and nothing phones home.
+  - Done when: `npm run dist` prints the two files and their sizes. `npm test` passes against the built AppImage instead of the source: MCP downloads of an MP4, an HLS and a DASH video play (ffprobe); the login, safety (sandbox on) and window tests pass. A screenshot shows the AppImage's window and its icon.
+- [ ] 2.2 The landing page: pick a look, local
+  - What: a static page in `site/`: plain HTML, CSS and at most a little JavaScript of its own, nothing loaded from another site. US English in my voice (`~/Projects/damrtnk/brand/voice.md`). The page has: what the app does, in one line; download buttons for Linux (AppImage, .deb), Windows and macOS (Apple Silicon); the install steps for each system, including how to open an unsigned app; how to add the app to an agent (the `claude mcp add` command for each system); what it won't do (no DRM circumvention, no piracy links); the source on GitHub and the MIT license. First Claude makes at least 5 looks, each with this real content, in the spirit of ghostty.org but none a copy of it: no text, art, animation or layout taken over. Each look says which idea it takes from ghostty.org and what is its own. Claude iterates every look through several rounds of screenshots and self-critique before I see them. I pick one from the screenshots (a stop: later tasks build on it). The other looks are deleted, and only the picked one is refined. `site/wrangler.jsonc` claims `downloader.damrtnk.com` (recipe `cloudflare-static-site.md`).
+  - Done when: screenshots of each look at 390 and 1280 px, light and dark if the look has both, are in `.proof/2.2/`; after my pick only that look is left in `site/`. `npm test` in `site/` passes. It checks that every download link is a `releases/latest/download/` link with exactly the file names the builds produce, that nothing loads from another site, and the contrast. `npx wrangler dev` serves the page.
+- [ ] 2.3 Ready to go public, the README as the main landing page
+  - What: a LICENSE file (MIT). The README is the main landing page, in my voice: what the app does in one line, a screenshot of the window, the download links (the same `releases/latest/download/` links as the site), the install steps, using it from an agent over MCP, the lines it won't cross, running from source, and a link to the site. A check of the whole history for secrets and personal data. Then the repo goes public (**hard to undo**, asked again first: anyone can read the code and the whole history, and making it private later doesn't remove copies).
+  - Done when: a scan of every commit finds no keys, tokens or personal data (the command and its empty output go into `NOTES.md`); `gh repo view` shows `PUBLIC`; a screenshot of github.com/damrtnk/downloader shows the README with its screenshot and links.
+- [ ] 2.4 Builds for Windows and macOS on GitHub, first release
+  - What: a GitHub Actions workflow builds on three runners. Linux x64 builds the two Linux files. Windows x64 builds `downloader-windows-x64-setup.exe`, an unsigned installer. macOS arm64 builds `downloader-macos-arm64.dmg`, signed ad hoc. Each runner smoke-tests the app it built: over MCP the app opens the local test site and downloads an MP4, an HLS and a DASH video, which play. Each runner also takes a screenshot of the app's window. A run started by hand only tests. Pushing the tag `v0.1.0` also publishes the four files as a GitHub Release (**the first public release**, asked together with going public in 2.3).
+  - Done when: a run started by hand passes on all three runners; the three window screenshots are saved in `.proof/2.4/`; release v0.1.0 lists the four files; `curl -sIL` on each `releases/latest/download/<file>` link ends in `200` with that file's size; the AppImage downloaded from the release passes the MCP test on this machine.
+- [ ] 2.5 The page goes live on downloader.damrtnk.com
+  - What: the Worker `downloader` serves `site/`, following recipe `cloudflare-static-site.md` plus a Root directory, which the recipe hasn't used yet. **First public deploy of this subdomain**: asked again first.
+  - **YOUR STEP** (about 10 minutes, in a browser logged into GitHub as `damrtnk`; Claude checks these clicks against Cloudflare's docs before giving them to you):
+    1. https://github.com/settings/installations → **Cloudflare Workers and Pages** → **Configure** → **Repository access** → add `damrtnk/downloader` → **Save**.
+    2. dash.cloudflare.com → **Workers & Pages** → **Create application** → **GitHub** → pick `damrtnk/downloader`.
+    3. Worker name `downloader`; build command `npm test`; deploy command: leave `npx wrangler deploy`; root directory, if the form shows the field: `site`; branch `main` → **Save and Deploy**.
+    4. If the form had no root directory: the Worker → **Settings** → **Build** → **Root directory** `site` → **Save**, then retry the build under **Deployments**. The first build fails harmlessly: nothing goes live.
+    5. The Worker → **Settings** → **Build** → **Build watch paths** → include `site/*` → **Save**, so changes that touch only the app don't rebuild the site.
+    6. Tell Claude "connected". Claude reads the build itself with the read token.
+  - Done when: https://downloader.damrtnk.com answers with a valid certificate and shows the page (screenshots at 390 and 1280 px); every download link on the live page ends at its file (`200`); a push to `main` that changes the page goes live with no manual step; the build log shows Node 24.
+- [ ] 2.6 Recipes
+  - What: `cloudflare-static-site.md` gets what this milestone proved: a subdomain, a site in a subfolder with a Root directory, and a site of plain files whose only build step is its tests. A new recipe, `electron-release.md`, covers unsigned desktop builds for Linux, Windows and macOS on GitHub Actions, smoke-tested on each runner and published as a GitHub Release whose download links never change. The `verifier` checks both recipes; I get one line on each.
+  - Done when: the verifier reports every step as used here or marked (unproven); both recipes are in the cookbook table and committed in the system repo.
+- End check:
+  1. Open https://downloader.damrtnk.com on your computer and your phone, and the README on github.com/damrtnk/downloader. Do they look right and read right?
+  2. Download the Linux AppImage from the site, make it runnable (`chmod +x`), open it and download a video in its window.
+  3. Add the installed app to Claude Code with the command on the page. Ask it for a video from a page of your choice (one behind a login, if you have one; this also covers milestone 1's end check), then play the file.

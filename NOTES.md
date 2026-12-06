@@ -90,11 +90,24 @@ Real-site check, 2026-12-06 (`node test/real.mjs --list`, lowest quality):
 
 Downloaded from 9 of 10 pages; the 10th is DRM-protected and refused on purpose.
 
+### 2026-12-06 — Research for milestone 2 (downloadable)
+
+- Packaging: electron-builder 26.18.0 (npm, 2026-12-06). Windows targets from Linux need Wine and macOS targets need a Mac, so GitHub Actions builds each system on its own runner: `ubuntu-24.04`, `windows-latest`, `macos-latest` (arm64; Intel runners `macos-15-intel` and `macos-26-intel` still exist, `macos-13` is gone). Free for public repos. ffmpeg-static downloads the binary for the machine it installs on (it has macOS arm64 and Windows x64 builds), so native runners get the right one; inside the package it must be unpacked from asar (`asarUnpack`) and its path changed from `app.asar` to `app.asar.unpacked`. Fixed file names (`artifactName`) keep `releases/latest/download/<file>` links stable. Unverified until the first CI run: the ESM main with electron-builder, the asar pattern, a GUI on the Windows and macOS runners.
+- Unsigned apps: electron-builder does not sign by default, not even ad hoc; `mac.identity: "-"` (docs also say `mac.sign.identity`) signs ad hoc, without which an arm64 app is "damaged". Opening it: open once, then System Settings → Privacy & Security → Open Anyway (Apple's guide); right-click → Open is gone since macOS 15; `xattr -dr com.apple.quarantine` is the fallback. Windows: SmartScreen → More info → Run anyway; Smart App Control blocks unsigned apps with no per-app bypass (Microsoft FAQ). Linux: the default AppImage runtime needs no FUSE 2, but on Ubuntu 24.04 AppArmor may block the sandbox (untested); the .deb installs an AppArmor profile and works with the sandbox on.
+- Hosting: Workers static assets take at most 25 MiB a file (20,000 files on Free), so installers go on GitHub Releases (under 2 GiB a file, no limit on bandwidth). Workers Builds has Settings → Build → Root directory (where the build runs and `wrangler.jsonc` lives) and Build watch paths (e.g. include `site/*`). Unclear in the docs: whether `.node-version` is read from the root directory or the repo root (put it in both), and where the create form shows the root directory.
+- License: ffmpeg-static ships `ffmpeg.LICENSE` (GPL) and `ffmpeg.README` next to the binary; the installers carry both.
+
+Sources: electron.build (multi-platform-build, code-signing-mac, appimage), github.com/eugeneware/ffmpeg-static, docs.github.com (github-hosted-runners, about-releases, linking-to-releases), support.apple.com (mchleab3a043), support.microsoft.com (Smart App Control FAQ), electron-builder `templates/linux/after-install.tpl`, developers.cloudflare.com (workers/ci-cd/builds configuration, advanced-setups, build-watch-paths; workers/platform/limits).
+
 ## Ideas
 
 - Plain AES-128 encrypted HLS (no DRM): decide whether it is legal to support.
 - Live streams: right now only what the playlist holds at that moment is downloaded.
-- Installers for Linux (AppImage/deb), then unsigned Windows and macOS builds; the download page on `downloader.damrtnk.com`.
 - Grow the real-site list (news sites, social video, more players) and track the rate over time; add the pages where yt-dlp fails.
 - Live DASH, multi-period DASH (only the first period is downloaded now).
 - MCP progress notifications for long downloads, so clients don't time out while waiting.
+- Sign the Windows build for free through SignPath Foundation (open-source projects), so Smart App Control stops blocking it.
+- A macOS build for Intel Macs (runner `macos-15-intel`).
+- Auto-update (electron-updater), off by default so nothing phones home unasked.
+- More Linux formats: .rpm, Flatpak.
+- The downloader on the blog's `/projects` (a blog task).
