@@ -2,7 +2,7 @@
 
 A desktop browser that downloads the videos a page plays. You click, or your AI agent does.
 
-![The Downloader window: a page with a video on the left, the videos it found on the right](docs/window.png)
+![The Downloader window: two tabs, a page with a video on the left, the videos it found on the right, one of them downloading](docs/window.png)
 
 Free and open source. Linux, Windows and macOS.
 
@@ -39,9 +39,13 @@ It refuses to start without Chromium's sandbox. Ubuntu 24.04 and later block tha
 
 ## Use it
 
-Paste a page address and press Enter. The videos the page plays show up on the right. Press Download. Files go to your Downloads folder.
+Paste a page address and press Enter, or type words to search DuckDuckGo. The videos the page plays show up on the right. Press Download. Files go to your Downloads folder.
 
-If nothing shows up, press play on the page. Some players load the video only then. To log in somewhere, just log in on the page.
+If nothing shows up, press play on the page. Some players load the video only then.
+
+Open more pages in tabs (Ctrl+T). Several downloads run at once and keep going when you close their tab. The star saves a page to the bar under the address.
+
+To log in somewhere, just log in on the page. The login is remembered, stored encrypted with your system's key store.
 
 ## Use it from an agent
 
