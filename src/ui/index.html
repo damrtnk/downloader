@@ -3,69 +3,169 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <meta name="color-scheme" content="light dark">
   <title>Downloader</title>
   <style>
+    /* Colors for light and dark. Settings > Appearance sets the app's theme
+       (System, Light, Dark); this page follows it through prefers-color-scheme. */
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --text: #111111;
+      --muted: #5f5f66;
+      --faint: #8a8a92;
+      --tabs-bg: #e6e6e6;
+      --tab-hover: #eeeeee;
+      --bar: #f6f6f6;
+      --line: #dddddd;
+      --panel: #fafafa;
+      --card: #ffffff;
+      --card-line: #e2e2e2;
+      --hover: #e4e4e4;
+      --input: #ffffff;
+      --input-line: #cccccc;
+      --ink: #111111;
+      --ink-text: #ffffff;
+      --ink-off: #bbbbbb;
+      --soft: #ececec;
+      --soft-hover: #e0e0e0;
+      --seg-on: #ffffff;
+      --ok: #0a7a2f;
+      --err: #a40000;
+      --icon: #222222;
+      --icon-off: #bbbbbb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #18181b;
+        --text: #ececee;
+        --muted: #a1a1aa;
+        --faint: #7c7c85;
+        --tabs-bg: #111113;
+        --tab-hover: #1d1d21;
+        --bar: #232327;
+        --line: #33333a;
+        --panel: #1c1c20;
+        --card: #26262b;
+        --card-line: #34343b;
+        --hover: #34343b;
+        --input: #1c1c20;
+        --input-line: #45454d;
+        --ink: #ececee;
+        --ink-text: #111113;
+        --ink-off: #4a4a52;
+        --soft: #303036;
+        --soft-hover: #3a3a41;
+        --seg-on: #4a4a53;
+        --ok: #4ade80;
+        --err: #f87171;
+        --icon: #d4d4d8;
+        --icon-off: #55555d;
+      }
+    }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
-    body { --tabs: 0px; margin: 0; font: 14px system-ui, sans-serif; color: #111; background: #fff; height: 100vh; overflow: hidden; }
+    body { --tabs: 0px; margin: 0; font: 14px system-ui, sans-serif; color: var(--text); background: var(--bg); height: 100vh; overflow: hidden; }
     body.tabs-on { --tabs: 36px; }
-    #bar { height: 48px; display: flex; gap: 8px; align-items: center; padding: 0 10px; border-bottom: 1px solid #ddd; background: #f6f6f6; }
-    #url { flex: 1; height: 32px; padding: 0 10px; border: 1px solid #ccc; border-radius: 6px; font: inherit; }
-    button { height: 32px; padding: 0 14px; border: 0; border-radius: 6px; background: #111; color: #fff; font: inherit; cursor: pointer; }
-    button:disabled { background: #bbb; cursor: default; }
-    #panel { position: absolute; top: calc(48px + var(--tabs)); right: 0; width: 360px; bottom: 0; border-left: 1px solid #ddd; overflow-y: auto; padding: 12px; background: #fafafa; }
-    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #666; margin: 4px 0 10px; }
-    .empty, .unsupported { color: #777; }
+    #bar { height: 48px; display: flex; gap: 8px; align-items: center; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--bar); }
+    #url { flex: 1; height: 32px; padding: 0 10px; border: 1px solid var(--input-line); border-radius: 6px; font: inherit; color: var(--text); background: var(--input); }
+    button { height: 32px; padding: 0 14px; border: 0; border-radius: 6px; background: var(--ink); color: var(--ink-text); font: inherit; cursor: pointer; }
+    button:disabled { background: var(--ink-off); cursor: default; }
+    #panel { position: absolute; top: calc(48px + var(--tabs)); right: 0; width: 360px; bottom: 0; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; }
+    #panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; scrollbar-width: thin; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 4px 0 10px; }
+    .empty, .unsupported { color: var(--faint); }
     .unsupported { margin: 0 0 10px; }
-    .item { background: #fff; border: 1px solid #e2e2e2; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
-    .meta { color: #555; font-size: 12px; margin: 4px 0 8px; word-break: break-all; }
-    .why { color: #a40000; font-size: 12px; margin-bottom: 8px; }
+    .item { background: var(--card); border: 1px solid var(--card-line); border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+    .meta { color: var(--muted); font-size: 12px; margin: 4px 0 8px; word-break: break-all; }
+    .why { color: var(--err); font-size: 12px; margin-bottom: 8px; }
     .dl { font-size: 12px; margin-top: 6px; }
-    .ok { color: #0a7a2f; }
+    .dl.wait { color: var(--muted); }
+    .ok { color: var(--ok); }
     .row { display: flex; gap: 8px; }
-    select { height: 32px; border: 1px solid #ccc; border-radius: 6px; padding: 0 6px; font: inherit; background: #fff; }
-    .err { color: #a40000; }
-    #bar button.icon { width: 32px; padding: 0; background: none; color: #222; display: grid; place-items: center; flex: none; }
-    #bar button.icon:hover:not(:disabled) { background: #e4e4e4; }
-    #bar button.icon:disabled { color: #bbb; }
+    select { height: 32px; border: 1px solid var(--input-line); border-radius: 6px; padding: 0 6px; font: inherit; color: var(--text); background: var(--input); }
+    .err { color: var(--err); }
+    button.icon { width: 32px; padding: 0; background: none; color: var(--icon); display: grid; place-items: center; flex: none; }
+    button.icon:hover:not(:disabled) { background: var(--hover); }
+    button.icon:disabled { color: var(--icon-off); background: none; }
     #bar #url { margin-left: 2px; }
-    #bar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    button.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     #star[aria-pressed="true"] svg { fill: currentColor; }
-    #bar #shield[aria-pressed="true"] { color: #0a7a2f; }
-    #shield[aria-pressed="true"] svg path.shape { fill: #0a7a2f; }
-    #shield[aria-pressed="true"] svg path.tick { stroke: #fff; }
-    #bar #shield[aria-pressed="false"] { color: #a40000; }
-    #bar #shield:disabled { color: #bbb; }
+    #bar #shield[aria-pressed="true"] { color: var(--ok); }
+    #shield[aria-pressed="true"] svg path.shape { fill: var(--ok); }
+    #shield[aria-pressed="true"] svg path.tick { stroke: var(--bar); }
+    #bar #shield[aria-pressed="false"] { color: var(--err); }
+    #bar #shield:disabled { color: var(--icon-off); }
     #shield:disabled svg path.shape { fill: none; }
     #shield:disabled svg path.tick { stroke: currentColor; }
     #shield svg path.slash, #shield svg path.tick { display: none; }
     #shield[aria-pressed="true"] svg path.tick, #shield[aria-pressed="false"] svg path.slash { display: inline; }
-    #marks { display: none; position: absolute; top: calc(48px + var(--tabs)); left: 0; right: 0; height: 28px; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid #ddd; background: #f6f6f6; overflow: hidden; }
+    #marks { display: none; position: absolute; top: calc(48px + var(--tabs)); left: 0; right: 0; height: 28px; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--bar); overflow: hidden; }
     body.marks-on #marks { display: flex; }
     body.marks-on #panel { top: calc(76px + var(--tabs)); }
     .mark { display: flex; align-items: center; flex: none; border-radius: 5px; }
-    .mark:hover { background: #e4e4e4; }
-    .mark button { height: 22px; background: none; color: #222; font-size: 12px; border-radius: 5px; }
+    .mark:hover { background: var(--hover); }
+    .mark button { height: 22px; background: none; color: var(--icon); font-size: 12px; border-radius: 5px; }
     .mark .open { max-width: 180px; padding: 0 4px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .mark .x { width: 20px; padding: 0; color: #999; }
-    .mark .x:hover { color: #111; }
-    #tabs { display: none; height: 36px; align-items: flex-end; gap: 2px; padding: 0 8px; background: #e6e6e6; }
+    .mark .x { width: 20px; padding: 0; color: var(--faint); }
+    .mark .x:hover { color: var(--text); }
+    #tabs { display: none; height: 36px; align-items: flex-end; gap: 2px; padding: 0 8px; background: var(--tabs-bg); }
     body.tabs-on #tabs { display: flex; }
     #tablist { display: contents; }
-    .tab { display: flex; align-items: center; flex: 0 1 220px; min-width: 48px; height: 30px; padding: 0 4px 0 12px; border-radius: 8px 8px 0 0; color: #444; cursor: default; user-select: none; }
-    .tab:hover { background: #eee; }
-    .tab.active { background: #f6f6f6; color: #111; }
+    .tab { display: flex; align-items: center; flex: 0 1 220px; min-width: 48px; height: 30px; padding: 0 4px 0 12px; border-radius: 8px 8px 0 0; color: var(--muted); cursor: default; user-select: none; }
+    .tab:hover { background: var(--tab-hover); }
+    .tab.active { background: var(--bar); color: var(--text); }
     .tab .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-    .tab .close { flex: none; width: 22px; height: 22px; padding: 0; background: none; color: #888; border-radius: 5px; font-size: 15px; line-height: 1; }
-    .tab .close:hover { background: #ddd; color: #111; }
-    #newtab { flex: none; width: 28px; height: 28px; margin-bottom: 1px; padding: 0; background: none; color: #444; border-radius: 6px; font-size: 18px; line-height: 1; }
-    #newtab:hover { background: #d8d8d8; }
+    .tab .close { flex: none; width: 22px; height: 22px; padding: 0; background: none; color: var(--faint); border-radius: 5px; font-size: 15px; line-height: 1; }
+    .tab .close:hover { background: var(--hover); color: var(--text); }
+    #newtab { flex: none; width: 28px; height: 28px; margin-bottom: 1px; padding: 0; background: none; color: var(--muted); border-radius: 6px; font-size: 18px; line-height: 1; }
+    #newtab:hover { background: var(--hover); }
     #more { margin-top: 10px; }
-    #more summary { cursor: default; color: #444; font-size: 13px; padding: 4px 0; user-select: none; }
-    #more summary:hover { color: #111; }
+    #more summary { cursor: default; color: var(--muted); font-size: 13px; padding: 4px 0; user-select: none; }
+    #more summary:hover { color: var(--text); }
     #others h2 { margin-top: 18px; }
-    .other { font-size: 12px; padding: 6px 0; border-top: 1px solid #e6e6e6; }
-    .other .name { color: #111; word-break: break-all; }
+    .other { font-size: 12px; padding: 6px 0; border-top: 1px solid var(--card-line); }
+    .other .name { color: var(--text); word-break: break-all; }
+
+    /* The bottom bar of the panel: icon buttons (Settings now; more come later). */
+    #panel-foot { flex: none; height: 44px; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-top: 1px solid var(--line); background: var(--bar); }
+    #panel-foot .spacer { flex: 1; }
+    #panel-foot button.icon[aria-pressed="true"] { background: var(--hover); }
+
+    /* Settings: one card per topic, each with its heading. */
+    .view-head { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+    .view-head h1 { font-size: 16px; font-weight: 600; margin: 0; }
+    button.soft { background: var(--soft); color: var(--text); }
+    button.soft:hover:not(:disabled) { background: var(--soft-hover); }
+    button.soft:disabled { background: var(--soft); color: var(--icon-off); }
+    #settings-back { display: flex; align-items: center; gap: 4px; padding: 0 12px 0 8px; }
+    #settings-back svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .card { background: var(--card); border: 1px solid var(--card-line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+    .card h3 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
+    .field + .field { margin-top: 14px; }
+    .label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    .hint { color: var(--muted); font-size: 12px; line-height: 1.4; margin: 4px 0 0; }
+    .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; border-radius: 8px; background: var(--soft); }
+    .seg button { height: 28px; padding: 0; background: none; color: var(--muted); border-radius: 6px; font-size: 13px; }
+    .seg button:hover { color: var(--text); }
+    .seg button[aria-checked="true"] { background: var(--seg-on); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .18); }
+    .folder { display: flex; align-items: center; gap: 8px; }
+    .folder code { flex: 1; min-width: 0; padding: 7px 9px; border: 1px solid var(--input-line); border-radius: 6px; background: var(--input); font: 12px ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+    .choice { display: flex; align-items: baseline; gap: 8px; padding: 5px 0; cursor: pointer; }
+    .choice input { margin: 0; accent-color: var(--ink); transform: translateY(2px); }
+    .choice small { color: var(--muted); font-size: 12px; }
+    .inline { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .inline .label { margin: 0; }
+    .switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+    .switch + .switch, .inline + .switch { margin-top: 14px; }
+    .switch .text { font-size: 13px; }
+    .switch .text small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.4; }
+    .switch input { appearance: none; flex: none; width: 36px; height: 20px; margin: 0; border-radius: 10px; background: var(--input-line); position: relative; cursor: pointer; transition: background .15s; }
+    .switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+    .switch input:checked { background: var(--ok); }
+    .switch input:checked::after { left: 18px; }
+    .switch input:focus-visible, .seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    .shared { color: var(--faint); font-size: 12px; line-height: 1.4; margin: 4px 2px 8px; }
   </style>
 </head>
 <body>
@@ -81,13 +181,64 @@
   </form>
   <nav id="marks" aria-label="Saved pages"></nav>
   <aside id="panel">
-    <h2>Found videos</h2>
-    <div id="list"><p class="empty">Open a page that plays a video.</p></div>
-    <details id="more" hidden><summary></summary><div id="morelist"></div></details>
-    <section id="others" hidden>
-      <h2>Other downloads</h2>
-      <div id="otherlist"></div>
-    </section>
+    <div id="panel-body">
+      <section id="videos">
+        <h2>Found videos</h2>
+        <div id="list"><p class="empty">Open a page that plays a video.</p></div>
+        <details id="more" hidden><summary></summary><div id="morelist"></div></details>
+        <section id="others" hidden>
+          <h2>Other downloads</h2>
+          <div id="otherlist"></div>
+        </section>
+      </section>
+      <section id="settings" hidden>
+        <header class="view-head">
+          <button type="button" class="soft" id="settings-back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>Back</button>
+          <h1>Settings</h1>
+        </header>
+        <div class="card" id="card-appearance">
+          <h3>Appearance</h3>
+          <div class="seg" id="theme" role="radiogroup" aria-label="Theme">
+            <button type="button" role="radio" data-theme="system" aria-checked="false">System</button>
+            <button type="button" role="radio" data-theme="light" aria-checked="false">Light</button>
+            <button type="button" role="radio" data-theme="dark" aria-checked="false">Dark</button>
+          </div>
+        </div>
+        <div class="card" id="card-downloads">
+          <h3>Downloads</h3>
+          <div class="field">
+            <span class="label">Save to</span>
+            <div class="folder"><code id="folder"></code><button type="button" class="soft" id="folder-change">Change…</button></div>
+            <p class="hint" id="folder-hint" hidden></p>
+          </div>
+          <div class="field" role="radiogroup" aria-labelledby="quality-label" id="quality">
+            <span class="label" id="quality-label">Default quality</span>
+            <label class="choice"><input type="radio" name="quality" value="highest"><span>Highest <small>the best there is, biggest files</small></span></label>
+            <label class="choice"><input type="radio" name="quality" value="1080p"><span>1080p <small>recommended</small></span></label>
+            <label class="choice"><input type="radio" name="quality" value="720p"><span>720p <small>smaller files</small></span></label>
+            <label class="choice"><input type="radio" name="quality" value="480p"><span>480p <small>smallest files</small></span></label>
+            <p class="hint">When a video doesn't have it, the next lower one.</p>
+          </div>
+          <div class="field">
+            <div class="inline"><label class="label" for="parallel">Downloads at once</label><select id="parallel"></select></div>
+            <label class="switch"><span class="text">Notify me when a download is done</span><input type="checkbox" id="notify"></label>
+          </div>
+        </div>
+        <div class="card" id="card-ads">
+          <h3>Ad blocking</h3>
+          <label class="switch"><span class="text">Block ads on new sites<small>The shield in the address bar still turns it off or on for one site.</small></span><input type="checkbox" id="adblock"></label>
+        </div>
+        <div class="card" id="card-history">
+          <h3>History</h3>
+          <label class="switch"><span class="text">Keep a list of finished downloads<small>Stays on this computer.</small></span><input type="checkbox" id="history"></label>
+        </div>
+        <p class="shared">These settings are shared with the agent (MCP): it saves to the same folder and picks the same quality.</p>
+      </section>
+    </div>
+    <footer id="panel-foot">
+      <button type="button" class="icon" id="open-settings" title="Settings" aria-label="Settings" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M21.1 10.6v2.8l-2.5.3-.8 1.9 1.6 2-2 2-2-1.6-1.9.8-.3 2.5h-2.8l-.3-2.5-1.9-.8-2 1.6-2-2 1.6-2-.8-1.9-2.5-.3v-2.8l2.5-.3.8-1.9-1.6-2 2-2 2 1.6 1.9-.8.3-2.5h2.8l.3 2.5 1.9.8 2-1.6 2 2-1.6 2 .8 1.9z"/><circle cx="12" cy="12" r="3"/></svg></button>
+      <span class="spacer"></span>
+    </footer>
   </aside>
   <script src="ui.js"></script>
 </body>

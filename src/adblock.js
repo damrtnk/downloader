@@ -17,9 +17,11 @@
 // isolated world (pages cannot reach it) and asks the handlers below for the
 // page's hiding rules.
 //
-// A site is a page's host name without "www.". The sites with blocking off
-// are kept in adblock.json in the profile folder (the window's and the agent's
-// profiles each have their own).
+// A site is a page's host name without "www.". Blocking is on or off for a
+// site by its own choice, else by the default in Settings ("Block ads on new
+// sites", on unless turned off; settings.js). The sites' own choices are kept
+// in adblock.json in the profile folder (the window's and the agent's profiles
+// each have their own): { off: [...], on: [...] }.
 
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -44,14 +46,19 @@ export function siteOf(text) {
 }
 
 export class AdBlock {
-  constructor(settingsFile) {
-    this.file = settingsFile;
+  // defaultOn(): whether sites with no choice of their own block ads.
+  constructor(sitesFile, defaultOn = () => true) {
+    this.file = sitesFile;
+    this.defaultOn = defaultOn;
     this.engine = ElectronBlocker.deserialize(fs.readFileSync(ENGINE));
     this.off = new Set();
+    this.on = new Set();
     try {
-      for (const s of JSON.parse(fs.readFileSync(this.file, 'utf8')).off ?? []) if (siteOf(s)) this.off.add(siteOf(s));
+      const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      for (const s of saved.off ?? []) if (siteOf(s)) this.off.add(siteOf(s));
+      for (const s of saved.on ?? []) if (siteOf(s)) this.on.add(siteOf(s));
     } catch {
-      // No file yet: on everywhere.
+      // No file yet: the default everywhere.
     }
   }
 
@@ -59,15 +66,16 @@ export class AdBlock {
   // blank page) count as on.
   isOn(url) {
     const site = siteOf(url);
-    return !site || !this.off.has(site);
+    if (!site || this.on.has(site)) return true;
+    return !this.off.has(site) && this.defaultOn();
   }
 
   set(site, on) {
     site = siteOf(site);
     if (!site) throw new Error('not a web site');
-    if (on) this.off.delete(site);
-    else this.off.add(site);
-    fs.writeFileSync(this.file, JSON.stringify({ off: [...this.off].sort() }, null, 2));
+    (on ? this.on : this.off).add(site);
+    (on ? this.off : this.on).delete(site);
+    fs.writeFileSync(this.file, JSON.stringify({ off: [...this.off].sort(), on: [...this.on].sort() }, null, 2));
     return site;
   }
 

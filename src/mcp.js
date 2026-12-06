@@ -27,7 +27,7 @@ export async function startMcp(api) {
         'Ads are blocked by default (open_page and list_videos say so in ad_blocking); if a page will not play or asks to turn off the ad blocker, call set_ad_blocking with on: false for its site, which reloads the page. ' +
         'DRM-protected and encrypted streams are refused on purpose. ' +
         'An entry of kind "pieces" is a file the page\'s player fetches by script, often in pieces (sometimes a video file and an audio file side by side); it downloads as one MP4. ' +
-        'An entry of kind "youtube" is a YouTube video: downloading it plays it in a hidden page with YouTube\'s own player (sound off, sped up) and keeps what the player receives, so it takes a while (about 10 seconds per minute of video, sometimes more); by default at the quality the page\'s player plays. ' +
+        'An entry of kind "youtube" is a YouTube video: downloading it plays it in a hidden page with YouTube\'s own player (sound off, sped up) and keeps what the player receives, so it takes a while (about 10 seconds per minute of video, sometimes more); by default at the default quality from Settings (or the nearest lower one the player offers). ' +
         'An entry of kind "unsupported" means the page plays a video whose format the app cannot read yet; it cannot be downloaded.',
     }
   );
@@ -97,12 +97,15 @@ export async function startMcp(api) {
     {
       title: 'Download a video',
       description:
-        'Start downloading a found video. Streams (HLS, DASH, Vimeo JSON) are saved as MP4 at the best quality unless you pick one; plain files keep their format. Returns a download id; ' +
+        'Start downloading a found video. Streams (HLS, DASH, Vimeo JSON, YouTube) are saved as MP4; plain files keep their format. ' +
+        'With no quality given it takes the default from the app\'s Settings (default_quality in list_videos: 1080p unless changed, else the nearest lower one). ' +
+        'With no folder given it saves to the folder in Settings (the Downloads folder unless changed). ' +
+        'Only so many downloads run at once (Settings); the rest are "queued" until their turn. Returns a download id; ' +
         'use download_status to follow it, or set wait_seconds to wait here.',
       inputSchema: {
         video_id: z.string().describe('The id from open_page or list_videos, e.g. "v1"'),
-        quality: z.string().optional().describe('One of the video\'s qualities from list_videos, e.g. "720p" (default: the best)'),
-        folder: z.string().optional().describe('Absolute folder to save into (default: the Downloads folder)'),
+        quality: z.string().optional().describe('One of the video\'s qualities from list_videos, e.g. "720p" (default: default_quality, from Settings)'),
+        folder: z.string().optional().describe('Absolute folder to save into (default: the folder in Settings)'),
         wait_seconds: z.number().min(0).max(600).default(0).describe('Wait up to this long for the download to finish (default 0)'),
       },
     },
@@ -122,7 +125,7 @@ export async function startMcp(api) {
     'download_status',
     {
       title: 'Download status',
-      description: 'Progress of one download (state: downloading, done or failed; file path when done), or of all downloads if no id is given.',
+      description: 'Progress of one download (state: queued, downloading, done or failed; file path when done), or of all downloads if no id is given.',
       inputSchema: {
         download_id: z.string().optional().describe('The id from download_video, e.g. "d1"'),
         wait_seconds: z.number().min(0).max(600).default(0).describe('Wait up to this long for the download to finish (default 0)'),

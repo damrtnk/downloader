@@ -16,6 +16,7 @@ import { isAdUrl } from './ads.js';
 import { findEmbedded } from './embedded.js';
 import { watchBodies } from './bodies.js';
 import { youtubeId, isGoogleVideo, watchAnswers, playerInfo, qualitiesOf, labelOfQuality, captureYoutube } from './youtube.js';
+import { pickDefault } from './settings.js';
 
 // Our own requests carry the page's Referer in this header; it is swapped for a
 // real Referer just before sending (Chromium refuses a cross-site Referer set
@@ -187,16 +188,20 @@ export class Core extends EventEmitter {
   // per tab with addPage().
   // openHidden(): { wc, close } — a hidden page on the same browser profile,
   // where YouTube's player plays a video while it is downloaded (youtube.js).
-  constructor({ session, webContents, downloadDir, openHidden = null }) {
+  // settings: () => { folder, quality, parallel } — the download folder, the
+  // default quality ("highest", "1080p", ...) and how many downloads run at once
+  // (settings.js); read at each download, so a change applies to the next one.
+  constructor({ session, webContents, settings, openHidden = null }) {
     super();
     this.ses = session;
-    this.downloadDir = downloadDir;
+    this.settings = settings;
     this.openHidden = openHidden;
     this.hidden = new Set(); // webContents ids of those hidden pages: nothing they load is listed
     this.pages = new Map(); // webContents id -> { wc, seen, childUrls, generation }
     this.active = null; // the page in front: gets responses no page claims (workers, other windows)
     this.videos = new Map(); // id -> video (of every page; video.page tells which)
     this.downloads = new Map(); // id -> download
+    this.waiting = []; // downloads waiting for their turn: [{ dl, start }]
     this.reqHeaders = new Map(); // request id -> request headers
     this.ownRequests = new Set(); // ids of the app's own requests
     this.pendingFiles = new Map(); // url -> [download] (plain files via downloadURL)
@@ -921,9 +926,10 @@ export class Core extends EventEmitter {
     const v = this.videos.get(videoId);
     if (!v) throw new Error(`No video with id "${videoId}". Call list_videos to see the current ids.`);
     if (!v.canDownload) throw new Error(`Cannot download ${videoId}: ${v.reason}`);
-    // YouTube: by default the quality its player plays on the page.
-    const q = v.kind === 'youtube' && (quality == null || quality === '') ? v.qualities.find((x) => x.label === v.quality) || v.qualities[0] : pickQuality(v, quality);
-    const dir = folder || this.downloadDir;
+    // No quality asked: the default one from Settings (or the nearest lower).
+    const set = this.settings();
+    const q = quality == null || quality === '' ? pickDefault(v.qualities, set.quality) : pickQuality(v, quality);
+    const dir = folder || set.folder;
     fs.mkdirSync(dir, { recursive: true });
     let base = sanitize(v.pageTitle || path.basename(new URL(v.url).pathname));
     if (quality && q) base += ` ${q.label}`;
@@ -933,7 +939,7 @@ export class Core extends EventEmitter {
       id: `d${this.nextDownload++}`,
       videoId,
       quality: q?.label ?? null,
-      state: 'downloading',
+      state: 'queued',
       progress: 0,
       bytes: 0,
       file,
@@ -943,11 +949,32 @@ export class Core extends EventEmitter {
     this.downloads.set(dl.id, dl);
     // Reserve the name so a second download does not pick the same file.
     fs.writeFileSync(file, '');
-    if (v.kind === 'file') this.downloadFile(v, dl);
-    else if (v.kind === 'youtube') this.downloadYoutube(v, dl, q);
-    else this.downloadStream(v, dl, q);
+    const start = () => {
+      dl.state = 'downloading';
+      if (v.kind === 'file') this.downloadFile(v, dl);
+      else if (v.kind === 'youtube') this.downloadYoutube(v, dl, q);
+      else this.downloadStream(v, dl, q);
+    };
+    // Only so many run at once (Settings); the rest wait as "queued", in order.
+    this.waiting.push({ dl, start });
+    this.startWaiting();
     this.emit('change');
     return dl;
+  }
+
+  // The quality download() takes for this video when none is asked for.
+  defaultQuality(v) {
+    return v.canDownload ? (pickDefault(v.qualities, this.settings().quality)?.label ?? null) : null;
+  }
+
+  // Starts waiting downloads while fewer than the allowed number run.
+  startWaiting() {
+    const max = this.settings().parallel || Infinity;
+    let running = [...this.downloads.values()].filter((d) => d.state === 'downloading').length;
+    while (this.waiting.length && running < max) {
+      this.waiting.shift().start();
+      running++;
+    }
   }
 
   downloadFile(v, dl) {
@@ -1070,6 +1097,7 @@ export class Core extends EventEmitter {
     }
     this.emit('change');
     this.emit('download-finished', dl);
+    this.startWaiting();
   }
 
   getDownload(id) {
@@ -1085,7 +1113,7 @@ export class Core extends EventEmitter {
   // Resolves once the download is no longer running, or after timeoutMs.
   waitForDownload(id, timeoutMs) {
     const dl = this.getDownload(id);
-    if (dl.state !== 'downloading' || timeoutMs <= 0) return Promise.resolve(dl);
+    if (dl.state === 'done' || dl.state === 'failed' || timeoutMs <= 0) return Promise.resolve(dl);
     return new Promise((resolve) => {
       const done = (d) => {
         if (d.id !== id) return;

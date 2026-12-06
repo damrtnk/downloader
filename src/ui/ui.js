@@ -123,7 +123,9 @@ const dlLine = (d) =>
     ? `<div class="dl ok">Saved: ${esc(d.file)}</div>`
     : d.state === 'failed'
       ? `<div class="dl err">Failed: ${esc(d.error)}</div>`
-      : `<div class="dl">Downloading… ${Math.round(d.progress * 100)} % (${d.size_mb} MB)</div>`;
+      : d.state === 'queued'
+        ? '<div class="dl wait">Waiting: starts when another download ends</div>'
+        : `<div class="dl">Downloading… ${Math.round(d.progress * 100)} % (${d.size_mb} MB)</div>`;
 
 // Rewrites a part of the panel only when it changed, so a click is never lost
 // to a refresh while other downloads report progress.
@@ -145,11 +147,50 @@ function itemHtml(v, s) {
         <div class="meta">${esc(describe(v))}</div>
         ${v.can_download ? '' : `<div class="why">${esc(v.reason)}</div>`}
         <div class="row">
-          ${v.can_download && v.qualities && v.qualities.length > 1 ? `<select data-q="${esc(v.id)}">${v.qualities.map((q) => `<option${q === v.quality ? ' selected' : ''}>${esc(q)}</option>`).join('')}</select>` : ''}
+          ${v.can_download && v.qualities && v.qualities.length > 1 ? `<select data-q="${esc(v.id)}">${v.qualities.map((q) => `<option${q === (v.default_quality || v.quality) ? ' selected' : ''}>${esc(q)}</option>`).join('')}</select>` : ''}
           <button data-id="${esc(v.id)}" ${v.can_download ? '' : 'disabled'}>Download</button>
         </div>
         ${dlHtml}
       </div>`;
+}
+
+// --- Settings: a view in the panel, opened from the bottom bar ---
+let view = 'videos';
+function showView(name) {
+  view = name;
+  $('#videos').hidden = name !== 'videos';
+  $('#settings').hidden = name !== 'settings';
+  $('#open-settings').setAttribute('aria-pressed', String(name === 'settings'));
+  $('#panel-body').scrollTop = 0;
+}
+$('#open-settings').addEventListener('click', () => showView(view === 'settings' ? 'videos' : 'settings'));
+$('#settings-back').addEventListener('click', () => showView('videos'));
+
+const save = (patch) => window.api.setSettings(patch);
+$('#theme').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-theme]');
+  if (b) save({ theme: b.dataset.theme });
+});
+$('#quality').addEventListener('change', (e) => e.target.name === 'quality' && save({ quality: e.target.value }));
+$('#parallel').addEventListener('change', (e) => save({ parallel: Number(e.target.value) }));
+for (const key of ['notify', 'adblock', 'history']) $(`#${key}`).addEventListener('change', (e) => save({ [key]: e.target.checked }));
+$('#folder-change').addEventListener('click', () => window.api.pickFolder());
+
+// Puts the saved settings into the controls (only what differs, so nothing
+// the person is using jumps).
+function renderSettings(st) {
+  if (!st) return;
+  for (const b of document.querySelectorAll('#theme [data-theme]')) b.setAttribute('aria-checked', String(b.dataset.theme === st.theme));
+  for (const r of document.querySelectorAll('input[name="quality"]')) if (r.checked !== (r.value === st.quality)) r.checked = r.value === st.quality;
+  if ($('#parallel').options.length !== st.max_parallel)
+    $('#parallel').innerHTML = Array.from({ length: st.max_parallel }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
+  if ($('#parallel').value !== String(st.parallel)) $('#parallel').value = String(st.parallel);
+  for (const key of ['notify', 'adblock', 'history']) if ($(`#${key}`).checked !== st[key]) $(`#${key}`).checked = st[key];
+  setHtml($('#folder'), `<bdi>${esc(st.folder)}</bdi>`);
+  $('#folder').title = st.folder;
+  $('#folder-change').disabled = st.folder_locked;
+  $('#folder-hint').hidden = !st.folder_locked;
+  $('#folder-hint').textContent = st.folder_locked ? 'Set by DOWNLOADER_DIR for this run.' : '';
 }
 
 let shownTab = null;
@@ -157,6 +198,7 @@ let shownPage = null;
 function render(s) {
   renderTabs(s);
   renderBar(s);
+  renderSettings(s.settings);
   // A tab switch always shows that tab's address; otherwise the bar is left alone while you type in it.
   if (s.tab !== shownTab || document.activeElement !== $('#url')) $('#url').value = s.url && s.url !== 'about:blank' ? s.url : '';
   shownTab = s.tab;

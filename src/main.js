@@ -3,13 +3,14 @@
 //   electron . --mcp    an MCP server on stdin/stdout, for agents (window hidden;
 //                       add --show to watch what the agent does)
 
-import { app, BrowserWindow, WebContentsView, session, ipcMain, dialog } from 'electron';
+import { app, BrowserWindow, WebContentsView, session, ipcMain, dialog, nativeTheme, Notification, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Core } from './core.js';
 import { addressOrSearch } from './address.js';
 import { Bookmarks, isWebUrl } from './bookmarks.js';
 import { AdBlock, siteOf } from './adblock.js';
+import { Settings, settingsFile } from './settings.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MCP = process.argv.includes('--mcp');
@@ -20,6 +21,9 @@ const BOOKMARKS_BAR = 28; // shown under the top bar only when something is save
 const PANEL = 360;
 const ICON = path.join(here, 'icon.png');
 
+// The settings file is shared by the window and the agent (settings.js); it is
+// found before the agent moves to its own profile folder.
+const SETTINGS_FILE = settingsFile(app.getPath('appData'));
 // The agent gets its own profile so it can run next to the window app.
 if (MCP) app.setPath('userData', path.join(app.getPath('appData'), 'downloader-agent'));
 if (process.env.DOWNLOADER_PROFILE) app.setPath('userData', process.env.DOWNLOADER_PROFILE);
@@ -64,6 +68,7 @@ function publicVideo(v, i) {
     protection: v.protection,
     quality: v.quality ?? null,
     qualities: v.qualities ? v.qualities.map((q) => q.label) : null,
+    default_quality: v.defaultQuality ?? null,
     duration_s: v.duration ? Math.round(v.duration * 10) / 10 : null,
     size_mb: v.size ? Math.round((v.size / 1048576) * 10) / 10 : null,
     mime: v.mime ?? null,
@@ -97,11 +102,20 @@ async function openPage(tab, url) {
   }
 }
 
+// Page backgrounds before a page paints (an empty tab), light and dark.
+const BACKGROUND = { light: '#ffffff', dark: '#18181b' };
+const background = () => BACKGROUND[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
+
 app.whenReady().then(async () => {
+  const settings = new Settings(SETTINGS_FILE, { downloads: app.getPath('downloads'), envDir: process.env.DOWNLOADER_DIR });
+  // Appearance: System, Light or Dark, for the app's own UI and for pages
+  // (their prefers-color-scheme).
+  nativeTheme.themeSource = settings.get().theme;
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
     show: SHOW,
+    backgroundColor: background(),
     title: 'Downloader',
     icon: ICON,
     webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
@@ -117,7 +131,7 @@ app.whenReady().then(async () => {
   const ses = session.fromPartition('persist:browser');
   lockDown(ses);
   // The ad blocker, on by default; the sites where it is off are in the profile folder.
-  const adblock = new AdBlock(path.join(app.getPath('userData'), 'adblock.json'));
+  const adblock = new AdBlock(path.join(app.getPath('userData'), 'adblock.json'), () => settings.get().adblock);
   adblock.attach(ses);
   // A hidden page on the same profile, for YouTube: its player plays the video
   // there (sound off) while the app keeps what it receives (youtube.js). The
@@ -134,7 +148,14 @@ app.whenReady().then(async () => {
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     return { wc: w.webContents, close: () => !w.isDestroyed() && w.destroy() };
   };
-  const core = new Core({ session: ses, downloadDir: process.env.DOWNLOADER_DIR || app.getPath('downloads'), openHidden });
+  const core = new Core({
+    session: ses,
+    settings: () => {
+      const s = settings.get();
+      return { folder: settings.folder(), quality: s.quality, parallel: s.parallel };
+    },
+    openHidden,
+  });
 
   // The person's bookmarks, in the window's profile folder. The agent (--mcp)
   // has none: its window shows no star and no bookmarks bar.
@@ -175,16 +196,44 @@ app.whenReady().then(async () => {
       bookmarks: bookmarks ? bookmarks.list : null,
       bookmarked: !!bookmarks?.has(wc.getURL()),
       ad_blocking: { site: siteOf(wc.getURL()), on: adblock.isOn(wc.getURL()) },
-      videos: core.listVideos(wc).map(publicVideo),
+      videos: core.listVideos(wc).map((v, i) => publicVideo({ ...v, defaultQuality: core.defaultQuality(v) }, i)),
       downloads: core.listDownloads().map(publicDownload),
       tabs: MCP ? null : tabs.map(tabState),
       tab: current.id,
+      settings: settings.public(),
     };
   };
   const push = () => {
     if (!win.isDestroyed() && current) win.webContents.send('state', state());
   };
   core.on('change', push);
+
+  // A changed setting (here, or by the other app in the same file) applies at once.
+  const applySettings = () => {
+    nativeTheme.themeSource = settings.get().theme;
+    win.setBackgroundColor(background());
+    for (const t of tabs) t.view.setBackgroundColor(background());
+    core.startWaiting(); // more downloads may run at once now
+    push();
+  };
+  settings.on('change', applySettings);
+  nativeTheme.on('updated', applySettings);
+
+  // A notification when a download is done (Settings, on by default). Only the
+  // window's: an agent hears it from download_status. A click shows the file in
+  // its folder. "[notify]" goes to stderr, so the tests see it was sent.
+  const notes = new Set();
+  core.on('download-finished', (dl) => {
+    if (MCP || dl.state !== 'done' || !settings.get().notify) return;
+    if (!Notification.isSupported()) return console.error('[notify] not supported on this desktop');
+    const n = new Notification({ title: 'Download finished', body: path.basename(dl.file), icon: ICON });
+    notes.add(n); // kept, so its click still works later
+    n.on('click', () => shell.showItemInFolder(dl.file));
+    n.on('close', () => notes.delete(n));
+    n.on('show', () => console.error('[notify] shown by the desktop'));
+    n.show();
+    console.error(`[notify] Download finished: ${dl.file}`);
+  });
 
   // Back, forward and reload act on the tab in front.
   const nav = {
@@ -245,6 +294,7 @@ app.whenReady().then(async () => {
     });
     const wc = view.webContents;
     const tab = { id: nextTab++, view, wc, lastInput: 0 };
+    view.setBackgroundColor(background());
     view.setVisible(false);
     win.contentView.addChildView(view);
     view.setBounds(bounds());
@@ -424,6 +474,23 @@ app.whenReady().then(async () => {
     const url = current.wc.getURL();
     if (!fromUi(e) || !siteOf(url)) return;
     api.setAdBlocking(url, !adblock.isOn(url));
+  });
+  // Settings: the window's Settings view changes them. folder takes an
+  // absolute path (or null for the default); "Change…" sends the folder picked
+  // in the system's dialog through the same path (settings-pick-folder).
+  ipcMain.handle('settings-set', (e, patch) => {
+    if (!fromUi(e) || !patch || typeof patch !== 'object') return null;
+    const allowed = Object.fromEntries(Object.entries(patch).filter(([k]) => ['theme', 'quality', 'parallel', 'notify', 'adblock', 'history', 'folder'].includes(k)));
+    if (settings.envDir) delete allowed.folder; // DOWNLOADER_DIR wins for this run
+    settings.set(allowed);
+    return settings.public();
+  });
+  ipcMain.handle('settings-pick-folder', async (e) => {
+    if (!fromUi(e) || settings.envDir) return null;
+    const r = await dialog.showOpenDialog(win, { title: 'Download folder', defaultPath: settings.folder(), properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return settings.public();
+    settings.set({ folder: r.filePaths[0] });
+    return settings.public();
   });
   ipcMain.handle('bookmark-remove', (e, url) => {
     if (!fromUi(e) || !bookmarks) return;
