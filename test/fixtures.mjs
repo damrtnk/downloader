@@ -67,7 +67,9 @@ export function build(dir) {
 <video src="sample.mp4" width="480" muted autoplay controls></video>
 <p>The page also loads three HLS streams, like a player would.</p>
 <script>
-  for (const u of ['hls/master.m3u8', 'alt/master.m3u8', 'drm/master.m3u8']) fetch(u).then((r) => r.text());
+  // ?alt=<url> loads the separate-audio stream from another site (a "CDN").
+  const alt = new URLSearchParams(location.search).get('alt') || 'alt/master.m3u8';
+  for (const u of ['hls/master.m3u8', alt, 'drm/master.m3u8']) fetch(u).then((r) => r.text());
 </script>
 </body></html>`
   );
@@ -82,8 +84,16 @@ const TYPES = {
 };
 
 // A tiny static server with Range support (video elements need it).
-export function serve(dir) {
+// requireReferer: like a CDN that only serves its own customers' pages.
+export function serve(dir, { host = '127.0.0.1', requireReferer = null } = {}) {
   const server = http.createServer((req, res) => {
+    if (requireReferer) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      if (!(req.headers.referer || '').startsWith(requireReferer)) {
+        res.writeHead(403).end('referer required');
+        return;
+      }
+    }
     const p = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname));
     if (!p.startsWith(dir) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) {
       const index = path.join(p, 'index.html');
@@ -107,5 +117,5 @@ export function serve(dir) {
       }
     }
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://${host}:${server.address().port}/`, close: () => server.close() })));
 }

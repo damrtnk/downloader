@@ -38,7 +38,15 @@ export function parseM3u8(text, baseUrl) {
   const variants = [];
   const renditions = [];
   let duration = 0;
-  let segments = 0;
+  const segments = []; // { uri, range: [start, end] | null, map: { uri, range } | null }
+  let map = null;
+  let pendingRange = null;
+  let nextOffset = 0;
+  const byteRange = (spec, defaultStart) => {
+    const [len, off] = spec.split('@').map(Number);
+    const start = Number.isFinite(off) ? off : defaultStart;
+    return [start, start + len - 1];
+  };
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
     if (l.startsWith('#EXT-X-KEY:') || l.startsWith('#EXT-X-SESSION-KEY:')) {
@@ -65,9 +73,17 @@ export function parseM3u8(text, baseUrl) {
           name: a.NAME || '',
         });
       }
+    } else if (l.startsWith('#EXT-X-MAP:')) {
+      const a = parseAttrs(l.slice(11));
+      map = { uri: abs(a.URI), range: a.BYTERANGE ? byteRange(a.BYTERANGE, 0) : null };
+    } else if (l.startsWith('#EXT-X-BYTERANGE:')) {
+      pendingRange = byteRange(l.slice(17), nextOffset);
     } else if (l.startsWith('#EXTINF:')) {
       duration += parseFloat(l.slice(8)) || 0;
-      segments++;
+    } else if (!l.startsWith('#') && variants.length === 0) {
+      segments.push({ uri: abs(l), range: pendingRange, map });
+      if (pendingRange) nextOffset = pendingRange[1] + 1;
+      pendingRange = null;
     }
   }
   variants.sort((a, b) => b.bandwidth - a.bandwidth);
@@ -77,6 +93,7 @@ export function parseM3u8(text, baseUrl) {
     renditions,
     duration,
     segments,
+    ended: lines.includes('#EXT-X-ENDLIST'),
     protection: protectionOf(keys),
   };
 }

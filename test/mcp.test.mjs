@@ -55,6 +55,8 @@ export async function run() {
   const fixtures = path.join(root, 'test/.fixtures');
   build(fixtures);
   const site = await serve(fixtures);
+  // The separate-audio stream comes from another site that checks the Referer.
+  const cdn = await serve(fixtures, { host: 'localhost', requireReferer: site.url });
   const { client, call } = await connect();
   const results = [];
   const check = (name, fn) => {
@@ -69,7 +71,7 @@ export async function run() {
       assert.deepEqual(tools, ['click', 'download_status', 'download_video', 'list_videos', 'open_page', 'screenshot'])
     );
 
-    const opened = await call('open_page', { url: site.url, wait_seconds: 3 });
+    const opened = await call('open_page', { url: `${site.url}?alt=${encodeURIComponent(cdn.url + 'alt/master.m3u8')}`, wait_seconds: 3 });
     const videos = opened.data.videos;
     const byKind = (k) => videos.filter((v) => v.kind === k);
     const file = byKind('file')[0];
@@ -84,7 +86,9 @@ export async function run() {
     check(`the HLS stream picks the best quality (${hls?.quality}, ${hls?.variants} variants, ${hls?.duration_s} s)`, () =>
       assert.ok(hls && hls.can_download && hls.quality === '1280x720' && hls.variants === 2 && hls.duration_s === DURATION)
     );
-    check('the stream with separate audio is found', () => assert.ok(alt && alt.can_download));
+    check('the stream with separate audio is found on the other site (CDN that checks the Referer)', () =>
+      assert.ok(alt && alt.can_download && alt.url.startsWith(cdn.url))
+    );
     check(`the DRM stream is refused: "${drm?.reason}"`, () => assert.ok(drm && !drm.can_download && drm.protection === 'drm'));
 
     const refused = await call('download_video', { video_id: drm.id });
@@ -93,7 +97,7 @@ export async function run() {
     for (const [label, v, expectHeight] of [
       ['plain MP4', file, 360],
       ['HLS stream', hls, 720],
-      ['HLS with separate audio', alt, 360],
+      ['HLS with separate audio, from the CDN', alt, 360],
     ]) {
       const started = await call('download_video', { video_id: v.id });
       const done = await call('download_status', { download_id: started.data.id, wait_seconds: 60 });
@@ -115,6 +119,7 @@ export async function run() {
   } finally {
     await client.close();
     site.close();
+    cdn.close();
   }
   return results;
 }

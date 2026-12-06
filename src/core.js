@@ -3,12 +3,15 @@
 // and the window (for people) use this same object.
 
 import { EventEmitter } from 'node:events';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import ffmpegPath from 'ffmpeg-static';
 import { parseM3u8, audioFor } from './hls.js';
+import { downloadHls } from './hlsdownload.js';
 
+// Our own requests carry the page's Referer in this header; it is swapped for a
+// real Referer just before sending (Chromium refuses a cross-site Referer set
+// directly on the request).
+const REFERER_MARK = 'x-downloader-referer';
 const PLAIN_EXT = /\.(mp4|m4v|webm|mov|mkv|ogv)$/i;
 
 function lowerHeaders(h = {}) {
@@ -50,6 +53,14 @@ export class Core extends EventEmitter {
   }
 
   attach() {
+    this.ses.webRequest.onBeforeSendHeaders((d, cb) => {
+      const h = d.requestHeaders;
+      const ref = h[REFERER_MARK];
+      if (ref === undefined) return cb({});
+      delete h[REFERER_MARK];
+      h.Referer = ref;
+      cb({ requestHeaders: h });
+    });
     this.ses.webRequest.onSendHeaders((d) => {
       this.reqHeaders.set(d.id, d.requestHeaders || {});
       if (this.reqHeaders.size > 5000) this.reqHeaders.delete(this.reqHeaders.keys().next().value);
@@ -72,6 +83,7 @@ export class Core extends EventEmitter {
     if (!/^https?:/.test(d.url)) return;
     const h = lowerHeaders(d.responseHeaders);
     const ct = (h['content-type'] || '').toLowerCase();
+    if (process.env.DOWNLOADER_DEBUG) console.error('[resp]', d.statusCode, d.resourceType, ct, d.url.slice(0, 120));
     const p = new URL(d.url).pathname.toLowerCase();
     const referer = reqHeaders.Referer || reqHeaders.referer || this.wc.getURL();
     const userAgent = reqHeaders['User-Agent'] || this.ses.getUserAgent();
@@ -106,11 +118,30 @@ export class Core extends EventEmitter {
     }
   }
 
+  // Requests made by the app itself, through the browser session: same cookies
+  // and network stack as the page.
+  async request(url, { referer, range } = {}) {
+    const headers = {};
+    if (referer) headers[REFERER_MARK] = referer;
+    if (range) headers.Range = `bytes=${range[0]}-${range[1]}`;
+    const res = await this.ses.fetch(url, { credentials: 'include', headers, cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res;
+  }
+
+  async fetchText(url, referer) {
+    return (await this.request(url, { referer })).text();
+  }
+
+  async fetchBytes(url, range, referer) {
+    return Buffer.from(await (await this.request(url, { referer, range })).arrayBuffer());
+  }
+
   async handleHls(url, ctx) {
     let text;
     try {
-      const res = await this.ses.fetch(url, { headers: { Referer: ctx.referer }, credentials: 'include' });
-      text = await res.text();
+      const res = await this.fetchText(url, ctx.referer);
+      text = res;
     } catch (e) {
       console.error('[hls] fetch failed', url, e.message);
       return;
@@ -129,8 +160,8 @@ export class Core extends EventEmitter {
       let protection = pl.protection;
       let duration = null;
       try {
-        const res = await this.ses.fetch(best.uri, { headers: { Referer: ctx.referer }, credentials: 'include' });
-        const media = parseM3u8(await res.text(), best.uri);
+        const res = await this.fetchText(best.uri, ctx.referer);
+        const media = parseM3u8(res, best.uri);
         if (media) {
           duration = media.duration || null;
           if (media.protection === 'drm' || (media.protection === 'encrypted' && protection === 'none')) protection = media.protection;
@@ -254,36 +285,28 @@ export class Core extends EventEmitter {
     item.once('done', (_e, state) => this.finish(dl, state === 'completed' ? null : `Download ${state}.`));
   }
 
-  async downloadHls(v, dl) {
-    const cookies = await this.ses.cookies.get({ url: v.streamUrl });
-    const headers =
-      `Referer: ${v.referer}\r\n` + (cookies.length ? `Cookie: ${cookies.map((c) => `${c.name}=${c.value}`).join('; ')}\r\n` : '');
-    const httpOpts = ['-user_agent', v.userAgent, '-headers', headers];
-    const args = ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y', ...httpOpts, '-i', v.streamUrl];
-    if (v.audioUrl) args.push(...httpOpts, '-i', v.audioUrl, '-map', '0:v?', '-map', '1:a:0');
-    else args.push('-map', '0:v?', '-map', '0:a?');
-    args.push('-c', 'copy', '-movflags', '+faststart', '-progress', 'pipe:1', dl.file);
-
-    const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    dl.proc = proc;
-    let errText = '';
-    proc.stderr.on('data', (b) => (errText = (errText + b).slice(-2000)));
-    proc.stdout.on('data', (b) => {
-      const m = String(b).match(/out_time_us=(\d+)/g);
-      if (m && v.duration) {
-        const us = Number(m[m.length - 1].split('=')[1]);
-        dl.progress = Math.min(0.99, us / 1e6 / v.duration);
-      }
-      try {
-        dl.bytes = fs.statSync(dl.file).size;
-      } catch {}
-      this.emit('change');
-    });
-    proc.on('close', (code) => this.finish(dl, code === 0 ? null : `ffmpeg failed (exit ${code}): ${errText.trim()}`));
+  downloadHls(v, dl) {
+    const abort = new AbortController();
+    dl.abort = abort;
+    downloadHls({
+      video: v,
+      file: dl.file,
+      fetchText: (url) => this.fetchText(url, v.referer),
+      fetchBytes: (url, range) => this.fetchBytes(url, range, v.referer),
+      signal: abort.signal,
+      progress: (f, bytes) => {
+        dl.progress = f;
+        dl.bytes = bytes;
+        this.emit('change');
+      },
+    }).then(
+      () => this.finish(dl, null),
+      (e) => this.finish(dl, e.message)
+    );
   }
 
   finish(dl, error) {
-    delete dl.proc;
+    delete dl.abort;
     dl.finishedAt = new Date().toISOString();
     if (error) {
       dl.state = 'failed';
