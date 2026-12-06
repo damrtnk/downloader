@@ -68,18 +68,19 @@ export async function startMcp(api) {
     {
       title: 'Download a video',
       description:
-        'Start downloading a found video. Streams (HLS) are saved as MP4; plain files keep their format. Returns a download id; ' +
+        'Start downloading a found video. Streams (HLS, DASH) are saved as MP4 at the best quality unless you pick one; plain files keep their format. Returns a download id; ' +
         'use download_status to follow it, or set wait_seconds to wait here.',
       inputSchema: {
         video_id: z.string().describe('The id from open_page or list_videos, e.g. "v1"'),
+        quality: z.string().optional().describe('One of the video\'s qualities from list_videos, e.g. "720p" (default: the best)'),
         folder: z.string().optional().describe('Absolute folder to save into (default: the Downloads folder)'),
         wait_seconds: z.number().min(0).max(600).default(0).describe('Wait up to this long for the download to finish (default 0)'),
       },
     },
-    async ({ video_id, folder, wait_seconds }) => {
+    async ({ video_id, quality, folder, wait_seconds }) => {
       let dl;
       try {
-        dl = core.download(video_id, { folder });
+        dl = core.download(video_id, { folder, quality });
       } catch (e) {
         return fail(e.message);
       }

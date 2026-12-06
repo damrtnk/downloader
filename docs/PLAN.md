@@ -3,8 +3,8 @@
 ## Now
 
 - Working on: Milestone 1
-- Stopped at: Milestone 1 planned, 2026-12-06
-- Next: 1.1 DASH downloads
+- Stopped at: 1.2 done, 2026-12-06
+- Next: 1.3 Log in, then download
 
 ## Format
 
@@ -37,9 +37,9 @@ Goal: an agent opens a page in the app over MCP, sees the videos the page plays,
 
 Goal: the app downloads from the sites where other tools fail: DASH streams, the quality you ask for, and pages behind a login it remembers like a normal browser. Nothing leaves the user's computer. A repeatable check over real public pages shows how many it handles.
 
-- [ ] 1.1 DASH downloads
+- [x] 1.1 DASH downloads (2026-12-06: 19 MCP checks; real dash.js page: 4K, 634 s, 896 MB)
   - Done when: on the local test site, a DASH stream (separate video and audio, two qualities) is listed as downloadable at its best quality, and download_video saves an MP4 with the right length, height and audio (ffprobe); a DASH stream marked with DRM (ContentProtection) is refused with the reason; one real public DASH player page downloads.
-- [ ] 1.2 Quality choice
+- [x] 1.2 Quality choice (2026-12-06: MCP and window tests)
   - Done when: list_videos shows each stream's qualities; download_video with quality "360p" saves a 360p file and without it the best one; the window shows a quality menu next to Download.
 - [ ] 1.3 Log in, then download; the login is remembered
   - Done when: a new tool show_window opens the agent's browser as a visible window so I can log in by hand; after I close it, the agent's downloads use that login (local test: a page that serves its video only with a login cookie downloads after a login in the shown window, and fails without it); after the app restarts, the login still works.

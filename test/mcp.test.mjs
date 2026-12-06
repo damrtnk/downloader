@@ -78,28 +78,44 @@ export async function run() {
     const hls = videos.find((v) => v.url.endsWith('hls/master.m3u8'));
     const alt = videos.find((v) => v.url.endsWith('alt/master.m3u8'));
     const drm = videos.find((v) => v.url.endsWith('drm/master.m3u8'));
+    const dash = videos.find((v) => v.url.endsWith('/dash/manifest.mpd'));
+    const dashnum = videos.find((v) => v.url.endsWith('dashnum/manifest.mpd'));
+    const dashsingle = videos.find((v) => v.url.endsWith('dashsingle/manifest.mpd'));
+    const dashdrm = videos.find((v) => v.url.endsWith('dashdrm/manifest.mpd'));
 
-    check(`open_page finds 4 videos, no duplicates (got ${videos.length}: ${videos.map((v) => v.kind + ' ' + new URL(v.url).pathname).join(', ')})`, () =>
-      assert.equal(videos.length, 4)
+    check(`open_page finds 8 videos, no duplicates (got ${videos.length}: ${videos.map((v) => v.kind + ' ' + new URL(v.url).pathname).join(', ')})`, () =>
+      assert.equal(videos.length, 8)
     );
     check('the plain MP4 is found and downloadable', () => assert.ok(file && file.can_download && file.mime === 'video/mp4'));
-    check(`the HLS stream picks the best quality (${hls?.quality}, ${hls?.variants} variants, ${hls?.duration_s} s)`, () =>
-      assert.ok(hls && hls.can_download && hls.quality === '1280x720' && hls.variants === 2 && hls.duration_s === DURATION)
+    check(`the HLS stream lists its qualities, best first (${hls?.qualities?.join(', ')}, ${hls?.duration_s} s)`, () =>
+      assert.ok(hls && hls.can_download && hls.quality === '720p' && hls.qualities.join() === '720p,360p' && hls.duration_s === DURATION)
     );
     check('the stream with separate audio is found on the other site (CDN that checks the Referer)', () =>
       assert.ok(alt && alt.can_download && alt.url.startsWith(cdn.url))
     );
     check(`the DRM stream is refused: "${drm?.reason}"`, () => assert.ok(drm && !drm.can_download && drm.protection === 'drm'));
+    check(`the DASH streams are found (${[dash, dashnum, dashsingle].map((v) => v?.qualities?.join('/')).join(', ')})`, () =>
+      assert.ok([dash, dashnum, dashsingle].every((v) => v?.can_download) && dash.qualities.join() === '720p,360p' && dash.duration_s === DURATION)
+    );
+    check(`the DASH stream with DRM is refused: "${dashdrm?.reason}"`, () => assert.ok(dashdrm && !dashdrm.can_download && dashdrm.protection === 'drm'));
 
     const refused = await call('download_video', { video_id: drm.id });
     check('download_video on the DRM stream returns an error', () => assert.ok(refused.isError && /DRM/.test(refused.data)));
+    const badQuality = await call('download_video', { video_id: hls.id, quality: '4k' });
+    check(`asking for a quality that isn't there says which ones are: "${badQuality.data}"`, () => assert.ok(badQuality.isError && /720p, 360p/.test(badQuality.data)));
 
-    for (const [label, v, expectHeight] of [
-      ['plain MP4', file, 360],
-      ['HLS stream', hls, 720],
-      ['HLS with separate audio, from the CDN', alt, 360],
+    for (const [label, v, quality, expectHeight] of [
+      ['plain MP4', file, undefined, 360],
+      ['HLS, best quality', hls, undefined, 720],
+      ['HLS, asked for 360p', hls, '360p', 360],
+      ['HLS with separate audio, from the CDN', alt, undefined, 360],
+      ['DASH (timeline), best quality', dash, undefined, 720],
+      ['DASH (timeline), asked for 360', dash, '360', 360],
+      ['DASH (numbered segments)', dashnum, undefined, 360],
+      ['DASH (single file, byte ranges)', dashsingle, undefined, 360],
     ]) {
-      const started = await call('download_video', { video_id: v.id });
+      const started = await call('download_video', { video_id: v.id, quality });
+      assert.ok(!started.isError, `${label}: ${started.data}`);
       const done = await call('download_status', { download_id: started.data.id, wait_seconds: 60 });
       assert.equal(done.data.state, 'done', `${label}: ${JSON.stringify(done.data)}`);
       const p = probe(done.data.file);

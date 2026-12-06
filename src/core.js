@@ -6,7 +6,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseM3u8, audioFor } from './hls.js';
-import { downloadHls } from './hlsdownload.js';
+import { parseMpd } from './dash.js';
+import { downloadTracks, hlsParts } from './segments.js';
 
 // Our own requests carry the page's Referer in this header; it is swapped for a
 // real Referer just before sending (Chromium refuses a cross-site Referer set
@@ -33,6 +34,29 @@ function uniquePath(dir, base, ext) {
   let p = path.join(dir, base + ext);
   for (let n = 2; fs.existsSync(p); n++) p = path.join(dir, `${base} (${n})${ext}`);
   return p;
+}
+
+// "720p" from a height, else the bitrate.
+function labelOf(height, bandwidth) {
+  if (height) return `${height}p`;
+  if (bandwidth) return `${Math.round(bandwidth / 1000)} kbps`;
+  return 'default';
+}
+
+// One entry per label, keeping the first (best) one; input is sorted best first.
+function dedupe(qualities) {
+  const seen = new Set();
+  return qualities.filter((q) => (seen.has(q.label) ? false : seen.add(q.label)));
+}
+
+// The quality to download: the asked one ("720p", "720"), else the best.
+function pickQuality(v, asked) {
+  if (!v.qualities?.length) return null;
+  if (asked == null || asked === '') return v.qualities[0];
+  const want = String(asked).toLowerCase().replace(/\s+/g, '');
+  const q = v.qualities.find((x) => x.label.replace(/\s+/g, '') === want || x.label === `${want}p`);
+  if (!q) throw new Error(`Quality "${asked}" is not available for ${v.id}. Available: ${v.qualities.map((x) => x.label).join(', ')}.`);
+  return q;
 }
 
 export class Core extends EventEmitter {
@@ -95,14 +119,7 @@ export class Core extends EventEmitter {
     }
     if (ct.includes('dash+xml') || p.endsWith('.mpd')) {
       this.seen.add(d.url);
-      this.addVideo({
-        kind: 'dash',
-        url: d.url,
-        referer,
-        userAgent,
-        canDownload: false,
-        reason: 'DASH streams are not supported yet (next version).',
-      });
+      this.handleDash(d.url, { referer, userAgent });
       return;
     }
     // Plain files: what a <video> element (or a direct link) loads as one file.
@@ -137,6 +154,55 @@ export class Core extends EventEmitter {
     return Buffer.from(await (await this.request(url, { referer, range })).arrayBuffer());
   }
 
+  // Total size of a file, from a one-byte range request (null if unknown).
+  async size(url, referer) {
+    const res = await this.request(url, { referer, range: [0, 0] });
+    const cr = res.headers.get('content-range');
+    res.body?.cancel().catch(() => {});
+    if (cr && /\/(\d+)$/.test(cr)) return Number(cr.match(/\/(\d+)$/)[1]);
+    return null;
+  }
+
+  // What the segment downloader uses to reach the network, with the page's Referer.
+  net(referer) {
+    return {
+      text: (url) => this.fetchText(url, referer),
+      bytes: (url, range) => this.fetchBytes(url, range, referer),
+      size: (url) => this.size(url, referer),
+    };
+  }
+
+  async handleDash(url, ctx) {
+    let mpd;
+    try {
+      mpd = parseMpd(await this.fetchText(url, ctx.referer), url);
+    } catch (e) {
+      console.error('[dash] fetch failed', url, e.message);
+      return;
+    }
+    if (!mpd || (!mpd.video.length && !mpd.audio.length)) return;
+    const tracksOf = (videoRep) => [videoRep, mpd.audio[0]].filter(Boolean);
+    const qualities = dedupe(
+      (mpd.video.length ? mpd.video : mpd.audio).map((r) => ({
+        label: labelOf(r.height, r.bandwidth),
+        height: r.height,
+        bandwidth: r.bandwidth,
+        reps: mpd.video.length ? tracksOf(r) : [r],
+      }))
+    );
+    this.addVideo({
+      kind: 'dash',
+      url,
+      quality: qualities[0].label,
+      qualities,
+      duration: mpd.duration,
+      protection: mpd.protection,
+      canDownload: !mpd.live,
+      reason: mpd.live ? 'Live DASH streams are not supported yet.' : null,
+      ...ctx,
+    });
+  }
+
   async handleHls(url, ctx) {
     let text;
     try {
@@ -155,7 +221,6 @@ export class Core extends EventEmitter {
       for (const c of children) this.childUrls.add(c);
       for (const [id, v] of this.videos) if (this.childUrls.has(v.url)) this.videos.delete(id);
       const best = pl.variants[0];
-      const audio = audioFor(best, pl.renditions);
       // Keys usually sit in the media playlist, so read the best one too.
       let protection = pl.protection;
       let duration = null;
@@ -169,13 +234,17 @@ export class Core extends EventEmitter {
       } catch (e) {
         console.error('[hls] variant fetch failed', e.message);
       }
+      const qualities = dedupe(
+        pl.variants.map((v) => {
+          const height = v.resolution ? Number(v.resolution.split('x')[1]) : null;
+          return { label: labelOf(height, v.bandwidth), height, bandwidth: v.bandwidth, streamUrl: v.uri, audioUrl: audioFor(v, pl.renditions)?.uri || null };
+        })
+      );
       this.addVideo({
         kind: 'hls',
         url,
-        streamUrl: best.uri,
-        audioUrl: audio?.uri || null,
-        quality: best.resolution,
-        variants: pl.variants.length,
+        quality: qualities[0].label,
+        qualities,
         duration,
         protection,
         ...ctx,
@@ -184,10 +253,8 @@ export class Core extends EventEmitter {
       this.addVideo({
         kind: 'hls',
         url,
-        streamUrl: url,
-        audioUrl: null,
         quality: null,
-        variants: 1,
+        qualities: [{ label: 'default', streamUrl: url, audioUrl: null }],
         duration: pl.duration || null,
         protection: pl.protection,
         ...ctx,
@@ -234,18 +301,21 @@ export class Core extends EventEmitter {
     return [...this.videos.values()];
   }
 
-  download(videoId, { folder } = {}) {
+  download(videoId, { folder, quality } = {}) {
     const v = this.videos.get(videoId);
     if (!v) throw new Error(`No video with id "${videoId}". Call list_videos to see the current ids.`);
     if (!v.canDownload) throw new Error(`Cannot download ${videoId}: ${v.reason}`);
+    const q = pickQuality(v, quality);
     const dir = folder || this.downloadDir;
     fs.mkdirSync(dir, { recursive: true });
-    const base = sanitize(v.pageTitle || path.basename(new URL(v.url).pathname));
+    let base = sanitize(v.pageTitle || path.basename(new URL(v.url).pathname));
+    if (quality && q) base += ` ${q.label}`;
     const ext = v.kind === 'file' ? path.extname(new URL(v.url).pathname).toLowerCase() || '.mp4' : '.mp4';
     const file = uniquePath(dir, base, ext);
     const dl = {
       id: `d${this.nextDownload++}`,
       videoId,
+      quality: q?.label ?? null,
       state: 'downloading',
       progress: 0,
       bytes: 0,
@@ -257,7 +327,7 @@ export class Core extends EventEmitter {
     // Reserve the name so a second download does not pick the same file.
     fs.writeFileSync(file, '');
     if (v.kind === 'file') this.downloadFile(v, dl);
-    else this.downloadHls(v, dl);
+    else this.downloadStream(v, dl, q);
     this.emit('change');
     return dl;
   }
@@ -285,14 +355,21 @@ export class Core extends EventEmitter {
     item.once('done', (_e, state) => this.finish(dl, state === 'completed' ? null : `Download ${state}.`));
   }
 
-  downloadHls(v, dl) {
+  downloadStream(v, dl, q) {
+    const net = this.net(v.referer);
+    const tracks =
+      v.kind === 'hls'
+        ? [
+            { name: 'video', parts: () => hlsParts(q.streamUrl, net) },
+            ...(q.audioUrl ? [{ name: 'audio', parts: () => hlsParts(q.audioUrl, net) }] : []),
+          ]
+        : q.reps.map((r, i) => ({ name: i === 0 ? 'video' : 'audio', parts: async () => r.parts }));
     const abort = new AbortController();
     dl.abort = abort;
-    downloadHls({
-      video: v,
+    downloadTracks({
+      tracks,
       file: dl.file,
-      fetchText: (url) => this.fetchText(url, v.referer),
-      fetchBytes: (url, range) => this.fetchBytes(url, range, v.referer),
+      net,
       signal: abort.signal,
       progress: (f, bytes) => {
         dl.progress = f;

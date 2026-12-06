@@ -89,25 +89,27 @@ export async function run() {
     await page.fill('#url', site.url);
     await page.press('#url', 'Enter');
 
-    await page.waitForFunction(() => document.querySelectorAll('.item').length === 4, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('.item').length === 8, null, { timeout: 15000 });
     const items = await page.$$eval('.item', (els) =>
       els.map((e) => ({ text: e.innerText, disabled: e.querySelector('button').disabled }))
     );
-    check(`the panel lists 4 videos (${items.filter((i) => !i.disabled).length} downloadable)`, () => assert.equal(items.length, 4));
-    const drm = items.find((i) => /DRM/.test(i.text));
-    check('the DRM video shows the reason and its button is disabled', () => assert.ok(drm && drm.disabled));
+    check(`the panel lists 8 videos (${items.filter((i) => !i.disabled).length} downloadable)`, () => assert.equal(items.length, 8));
+    const drms = items.filter((i) => /DRM/.test(i.text) && /Protected/.test(i.text));
+    check(`both DRM videos show the reason and their button is disabled (${drms.length})`, () => assert.ok(drms.length === 2 && drms.every((d) => d.disabled)));
 
     await page.waitForTimeout(1500); // let the video play a bit for the screenshot
     await windowShot(app, site.url, path.join(proof, 'gui-found.png'));
 
-    // Download the 720p stream with the button.
-    const hlsItem = page.locator('.item', { hasText: '1280x720' });
+    // Pick 360p in the quality menu of the HLS stream and press Download.
+    const hlsItem = page.locator('.item', { hasText: 'Stream (HLS) · 2 qualities' });
+    await hlsItem.locator('select').selectOption('360p');
+    await page.waitForTimeout(500); // a panel refresh must keep the choice
     await hlsItem.locator('button').click();
     await hlsItem.locator('.dl.ok').waitFor({ timeout: 60000 });
     const saved = (await hlsItem.locator('.dl.ok').innerText()).replace(/^Saved:\s*/, '');
     const p = probe(saved);
-    check(`pressing Download saves the stream: ${path.basename(saved)}, ${p.duration.toFixed(1)} s, ${p.video?.width}x${p.video?.height}`, () =>
-      assert.equal(p.video?.height, 720)
+    check(`picking 360p and pressing Download saves that quality: ${path.basename(saved)}, ${p.duration.toFixed(1)} s, ${p.video?.width}x${p.video?.height}`, () =>
+      assert.equal(p.video?.height, 360)
     );
     await windowShot(app, site.url, path.join(proof, 'gui-downloaded.png'));
     check('screenshots saved: .proof/gui-found.png, .proof/gui-downloaded.png', () => assert.ok(fs.existsSync(path.join(proof, 'gui-downloaded.png'))));

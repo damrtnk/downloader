@@ -3,6 +3,10 @@
 //   hls/master.m3u8    an HLS stream with two qualities (360p, 720p)
 //   alt/master.m3u8    an HLS stream whose audio comes as a separate playlist
 //   drm/master.m3u8    an HLS stream marked as Widevine DRM (must be refused)
+//   dash/manifest.mpd        DASH, SegmentTemplate + SegmentTimeline, 720p + 360p, separate audio
+//   dashnum/manifest.mpd     DASH, SegmentTemplate with $Number$ and a fixed duration
+//   dashsingle/manifest.mpd  DASH, one file per track, fetched by byte ranges
+//   dashdrm/manifest.mpd     DASH marked as Widevine DRM (must be refused)
 // Every video is 6 seconds long.
 
 import { execFileSync } from 'node:child_process';
@@ -25,7 +29,7 @@ const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 export function build(dir) {
   if (fs.existsSync(path.join(dir, 'ready'))) return;
   fs.rmSync(dir, { recursive: true, force: true });
-  for (const d of ['hls', 'alt', 'drm']) fs.mkdirSync(path.join(dir, d), { recursive: true });
+  for (const d of ['hls', 'alt', 'drm', 'dash', 'dashnum', 'dashsingle', 'dashdrm']) fs.mkdirSync(path.join(dir, d), { recursive: true });
 
   ff([...SRC_V('640x360'), ...SRC_A, ...ENC, '-movflags', '+faststart', path.join(dir, 'sample.mp4')]);
 
@@ -60,16 +64,30 @@ export function build(dir) {
   );
   fs.writeFileSync(path.join(dir, 'drm/master.m3u8'), '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n360.m3u8\n');
 
+  // DASH
+  const DASH = ['-f', 'dash', '-seg_duration', '2', '-use_template', '1', '-adaptation_sets', 'id=0,streams=v id=1,streams=a'];
+  ff([...SRC_V('1280x720'), ...SRC_A, '-map', '0:v', '-map', '0:v', '-map', '1:a', ...ENC, '-s:v:1', '640x360', '-b:v:0', '1500k', '-b:v:1', '500k',
+    ...DASH, '-use_timeline', '1', path.join(dir, 'dash/manifest.mpd')]);
+  ff([...SRC_V('640x360'), ...SRC_A, '-map', '0:v', '-map', '1:a', ...ENC, ...DASH, '-use_timeline', '0', path.join(dir, 'dashnum/manifest.mpd')]);
+  ff([...SRC_V('640x360'), ...SRC_A, '-map', '0:v', '-map', '1:a', ...ENC, ...DASH, '-single_file', '1', path.join(dir, 'dashsingle/manifest.mpd')]);
+  fs.writeFileSync(
+    path.join(dir, 'dashdrm/manifest.mpd'),
+    fs
+      .readFileSync(path.join(dir, 'dash/manifest.mpd'), 'utf8')
+      .replace(/(<AdaptationSet[^>]*>)/, '$1\n<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>')
+  );
+
   fs.writeFileSync(
     path.join(dir, 'index.html'),
     `<!DOCTYPE html><html><head><title>Test videos</title></head><body style="font-family:sans-serif">
 <h1>Test videos</h1>
 <video src="sample.mp4" width="480" muted autoplay controls></video>
-<p>The page also loads three HLS streams, like a player would.</p>
+<p>The page also loads three HLS and four DASH streams, like a player would.</p>
 <script>
   // ?alt=<url> loads the separate-audio stream from another site (a "CDN").
   const alt = new URLSearchParams(location.search).get('alt') || 'alt/master.m3u8';
-  for (const u of ['hls/master.m3u8', alt, 'drm/master.m3u8']) fetch(u).then((r) => r.text());
+  for (const u of ['hls/master.m3u8', alt, 'drm/master.m3u8', 'dash/manifest.mpd', 'dashnum/manifest.mpd', 'dashsingle/manifest.mpd', 'dashdrm/manifest.mpd'])
+    fetch(u).then((r) => r.text());
 </script>
 </body></html>`
   );
@@ -81,6 +99,8 @@ const TYPES = {
   '.mp4': 'video/mp4',
   '.m3u8': 'application/vnd.apple.mpegurl',
   '.ts': 'video/mp2t',
+  '.mpd': 'application/dash+xml',
+  '.m4s': 'video/iso.segment',
 };
 
 // A tiny static server with Range support (video elements need it).

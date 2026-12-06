@@ -29,7 +29,7 @@ function publicVideo(v) {
     reason: v.reason,
     protection: v.protection,
     quality: v.quality ?? null,
-    variants: v.variants ?? null,
+    qualities: v.qualities ? v.qualities.map((q) => q.label) : null,
     duration_s: v.duration ? Math.round(v.duration * 10) / 10 : null,
     size_mb: v.size ? Math.round((v.size / 1048576) * 10) / 10 : null,
     mime: v.mime ?? null,
@@ -43,6 +43,7 @@ function publicDownload(d) {
   return {
     id: d.id,
     video_id: d.videoId,
+    quality: d.quality,
     state: d.state,
     progress: Math.round(d.progress * 100) / 100,
     size_mb: Math.round((d.bytes / 1048576) * 10) / 10,
@@ -137,9 +138,9 @@ app.whenReady().then(async () => {
   };
 
   ipcMain.handle('navigate', (_e, url) => api.openPage(url).catch((e) => ({ error: e.message })));
-  ipcMain.handle('download', (_e, id) => {
+  ipcMain.handle('download', (_e, id, quality) => {
     try {
-      return publicDownload(core.download(id));
+      return publicDownload(core.download(id, { quality }));
     } catch (e) {
       return { error: e.message };
     }
