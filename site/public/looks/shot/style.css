@@ -1,0 +1,73 @@
+/* Variant "shot": the app itself is the page. One sentence and one link on
+   top, the real window below, as big as the screen allows. */
+
+@font-face {
+  font-family: Inter;
+  src: url(/fonts/inter-4.1-latin.woff2) format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+:root {
+  --bg: #ffffff;
+  --fg: #000000;
+  --fg-link: #4b2a85;
+  --line: #000000;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --fg: #ffffff;
+    --fg-link: #a88bda;
+    --line: #ffffff;
+    color-scheme: dark;
+  }
+}
+
+html {
+  background: var(--bg);
+  color: var(--fg);
+  font: 18px/1.5 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  height: 100svh;
+  display: flex;
+  flex-direction: column;
+  padding: 40px 48px 0;
+  box-sizing: border-box;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 32px;
+  margin-bottom: 32px;
+}
+header p { margin: 0; max-width: 46em; }
+a { color: var(--fg-link); text-underline-offset: 0.18em; white-space: nowrap; font-weight: 700; }
+.go::after { content: " →"; }
+
+/* The window takes the rest of the screen; its bottom edge runs off it. */
+img {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  object-fit: cover;
+  object-position: left top;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  box-sizing: border-box;
+}
+
+@media (max-width: 700px) {
+  html { font-size: 17px; }
+  body { padding: 28px 20px 0; height: auto; }
+  header { flex-direction: column; gap: 16px; margin-bottom: 28px; }
+  img { flex: none; height: auto; border-bottom: 1px solid var(--line); }
+}

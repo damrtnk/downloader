@@ -1,8 +1,7 @@
-// Checks every page in public/ without a browser or any dependency:
-//   1. Download links: every link to a build is
-//      https://github.com/damrtnk/downloader/releases/latest/download/<file>,
-//      with exactly the file names electron-builder.yml produces, and every
-//      landing page links all four.
+// Checks every page in public/:
+//   1. The main link: every landing page links https://github.com/damrtnk/downloader,
+//      and nothing is downloaded from the site (no links to installers or
+//      release files; downloads happen on GitHub).
 //   2. Nothing loads from another site: no script, style, font, image, frame
 //      or request that leaves this site. Links (<a href>) may point anywhere.
 //   3. Contrast (WCAG AA, at least 4.5:1) of every text color on every
@@ -21,7 +20,13 @@
 //     --fill-*. Every other color variable (lines, art that is not text) is
 //     free, but no color is written out anywhere else.
 //   - No opacity, filter or blend mode, except in @keyframes.
+//   4. One screen: each landing page fits in 1280×800 and 390×844 without
+//      scrolling (otherwise it says how far it scrolls). This needs a browser:
+//      it uses Playwright and its Chromium from the app's own dev
+//      dependencies (../node_modules), and says "skipped" where they aren't
+//      installed (Cloudflare's build installs only site/).
 //
+// Checks 1–3 need no browser and no dependency.
 // Run: npm test (from site/). Exits 1 with a list of problems.
 
 import { readFile, readdir, stat } from 'node:fs/promises';
@@ -29,13 +34,10 @@ import { join, relative, dirname, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../public');
-const RELEASES = 'https://github.com/damrtnk/downloader/releases/latest/download/';
-// The file names electron-builder.yml (artifactName) produces.
-const FILES = [
-  'downloader-linux-x64.AppImage',
-  'downloader-linux-x64.deb',
-  'downloader-windows-x64-setup.exe',
-  'downloader-macos-arm64.dmg',
+const GITHUB = 'https://github.com/damrtnk/downloader';
+const SCREENS = [
+  { width: 1280, height: 800 },
+  { width: 390, height: 844 },
 ];
 const AA = 4.5;
 
@@ -232,23 +234,14 @@ for (const page of pages) {
   const html = await read(page);
   const all = tags(html);
 
-  // --- 1. download links
+  // --- 1. the main link, and nothing downloaded from here
   const hrefs = all.flatMap((t) => Object.entries(t.attrs).filter(([k]) => ['href', 'src', 'action', 'data'].includes(k)).map(([, v]) => v));
-  const downloadLinks = hrefs.filter((h) => /\/releases\b|\.(appimage|deb|rpm|exe|msi|dmg|pkg|zip|tar\.gz|snap|flatpak)(\?|#|$)/i.test(h));
-  for (const link of downloadLinks) {
-    const file = link.startsWith(RELEASES) ? link.slice(RELEASES.length) : null;
-    if (!FILES.includes(file)) fail(page, `download link ${link} is not ${RELEASES}<one of the four build files>`);
-  }
+  const downloads = hrefs.filter((h) => /\/releases\b|\.(appimage|deb|rpm|exe|msi|dmg|pkg|zip|tar\.gz|snap|flatpak)(\?|#|$)/i.test(h));
+  for (const link of downloads) fail(page, `links a download (${link}); downloads happen on GitHub`);
   if (landing.includes(page)) {
-    const linked = new Set(downloadLinks.filter((l) => l.startsWith(RELEASES)).map((l) => l.slice(RELEASES.length)));
-    const missing = FILES.filter((f) => !linked.has(f));
-    if (missing.length) fail(page, `no download link for ${missing.join(', ')}`);
-    // File names in the text (install commands) are the real ones too.
-    const text = stripHtmlComments(html);
-    for (const [name] of text.matchAll(/downloader-[\w.-]*?\.(AppImage|deb|exe|dmg)\b/g)) {
-      if (!FILES.includes(name)) fail(page, `names a file the builds don't produce: ${name}`);
-    }
-    if (!missing.length) ok(`${page}: ${downloadLinks.length} download links, all ${RELEASES}…, all four files`);
+    const main = all.some((t) => t.name === 'a' && t.attrs.href === GITHUB);
+    if (!main) fail(page, `no link to ${GITHUB}`);
+    else if (!downloads.length) ok(`${page}: links ${GITHUB}, no downloads from the site`);
   }
 
   // --- 2. nothing loads from another site
@@ -374,6 +367,59 @@ for (const page of landing) {
     }
   }
   if (problems.length === before) ok(`${page}: ${pairs} text/background pairs at ${AA}:1 or more (${Object.keys(modes).join(' and ')})`);
+}
+
+// --- 4. one screen, in a real browser where one is installed
+const playwrightPath = resolve(root, '../../node_modules/playwright/index.mjs');
+let chromium = null;
+try {
+  ({ chromium } = await import(playwrightPath));
+} catch {}
+if (!chromium) {
+  console.log('skip one screen: Playwright is not installed here (run npm install in the repo root)');
+} else {
+  const { createServer } = await import('node:http');
+  const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2' };
+  const server = createServer(async (req, res) => {
+    let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (p.endsWith('/')) p += 'index.html';
+    try {
+      const body = await readFile(join(root, p));
+      res.writeHead(200, { 'content-type': types[extname(p)] ?? 'application/octet-stream' });
+      res.end(body);
+    } catch {
+      res.writeHead(404);
+      res.end();
+    }
+  }).listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}/`;
+  const browser = await chromium.launch();
+  try {
+    for (const page of landing) {
+      const url = base + page.replace(/index\.html$/, '');
+      for (const scheme of ['light', 'dark']) {
+        for (const size of SCREENS) {
+          const ctx = await browser.newContext({ viewport: size, colorScheme: scheme });
+          const tab = await ctx.newPage();
+          const outside = [];
+          tab.on('request', (r) => r.url().startsWith(base) || r.url().startsWith('data:') || outside.push(r.url()));
+          await tab.goto(url, { waitUntil: 'networkidle' });
+          await tab.evaluate(() => document.fonts.ready);
+          const { w, h } = await tab.evaluate(() => ({ w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight }));
+          const where = `${page} at ${size.width}×${size.height} ${scheme}`;
+          if (outside.length) fail(where, `requested ${outside.join(', ')}`);
+          if (w > size.width) fail(where, `scrolls sideways by ${w - size.width} px`);
+          if (h > size.height) fail(where, `scrolls down by ${h - size.height} px (page ${h} px tall)`);
+          else if (w <= size.width && !outside.length) ok(`${where}: fits on one screen (${h} px), no outside request`);
+          await ctx.close();
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+    server.close();
+  }
 }
 
 if (problems.length) {

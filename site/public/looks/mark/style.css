@@ -1,0 +1,67 @@
+/* Variant "mark": the app icon at the size of the screen. Half of it is the
+   brand purple with the white arrow; the other half says what it is and
+   where to get it. */
+
+@font-face {
+  font-family: Inter;
+  src: url(/fonts/inter-4.1-latin.woff2) format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+:root {
+  --bg: #ffffff;
+  --fg: #000000;
+  --fg-link: #4b2a85;
+  --fill-brand: #4b2a85;
+  --on-brand: #ffffff;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --fg: #ffffff;
+    --fg-link: #a88bda;
+    color-scheme: dark;
+  }
+}
+
+html {
+  background: var(--bg);
+  color: var(--fg);
+  font: 26px/1.35 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.field {
+  background: var(--fill-brand);
+  color: var(--on-brand);
+  display: grid;
+  place-items: center;
+}
+.field svg { height: 46%; max-height: 380px; }
+.field path { fill: var(--on-brand); }
+
+main {
+  align-self: center;
+  padding: 0 8vw 0 6vw;
+  max-width: 34em;
+}
+h1, p { font-size: 1em; font-weight: 400; margin: 0 0 0.8em; }
+b { font-weight: 700; }
+a { color: var(--fg-link); text-underline-offset: 0.18em; }
+.go::after { content: " →"; }
+
+@media (max-width: 700px) {
+  html { font-size: 20px; }
+  body { grid-template-columns: 1fr; grid-template-rows: 46svh auto; }
+  .field svg { height: 58%; }
+  main { align-self: start; padding: 32px 22px 40px; }
+}
