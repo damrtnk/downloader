@@ -116,6 +116,9 @@ jobs:
 
       # macOS: the README says the app goes to /Applications and runs as an MCP
       # server from /Applications/Downloader.app/Contents/MacOS/Downloader.
+      # The smoke test's login step reads the cookie key from the Keychain
+      # ("Downloader Safe Storage"); if macOS asks for it, that step fails after
+      # 5 minutes and saves a screenshot of the screen (screen-macos.png).
       - name: 'macOS: install from the .dmg, check the ad hoc signature, smoke-test'
         if: runner.os == 'macOS'
         run: |
@@ -133,7 +136,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: window-${{ matrix.name }}
-          path: .proof/2.4/window-${{ matrix.name }}.png
+          path: |
+            .proof/2.4/window-${{ matrix.name }}.png
+            .proof/2.4/screen-macos.png
           if-no-files-found: warn
 
       - name: Upload the installers

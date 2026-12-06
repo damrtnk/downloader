@@ -23,6 +23,12 @@ publish: null
 # (legacy, "0.0.0") needs libfuse2 and adds --no-sandbox.
 toolsets:
   appimage: "1.0.3"
+# Logins (cookies) are stored encrypted with the system's key store, like
+# Chrome: GNOME keyring / KWallet on Linux (a fixed key where there is none),
+# DPAPI on Windows, the Keychain on macOS. One-way: turning it off again
+# makes the encrypted cookies unreadable.
+electronFuses:
+  enableCookieEncryption: true
 
 linux:
   target:

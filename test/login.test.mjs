@@ -18,8 +18,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The pages' cookies live in the profile's partition "persist:browser".
-// Chromium keeps them in one SQLite file (plus a journal while it writes).
-const cookieDb = (profile) => path.join(profile, 'Partitions/browser/Cookies');
+// Chromium keeps them in one SQLite file (plus a journal while it writes);
+// on Windows it sits one folder deeper, in Network/.
+const cookieDb = (profile) =>
+  ['Partitions/browser/Network/Cookies', 'Partitions/browser/Cookies'].map((f) => path.join(profile, f)).find((f) => fs.existsSync(f)) ??
+  path.join(profile, 'Partitions/browser/Cookies');
 
 // How the login cookie is stored, read from the closed app's database: is its
 // value anywhere in the files in plain text, and how is it encrypted? Chromium
@@ -34,6 +37,15 @@ export function cookieOnDisk(profile, value) {
   const row = d.prepare("SELECT length(value) AS plain, length(encrypted_value) AS encrypted, CAST(substr(encrypted_value, 1, 3) AS TEXT) AS prefix FROM cookies WHERE name = 'member'").get();
   d.close();
   return { files: files.map((f) => path.basename(f)), plain: plain.map((f) => path.basename(f)), row };
+}
+
+// One line on how the login cookie is stored, and whether that is encrypted:
+// a v10/v11 prefix, no plain value, and the value nowhere in the files.
+export function describeCookie(profile, value) {
+  const c = cookieOnDisk(profile, value);
+  const how = `${c.row ? `value ${c.row.plain} bytes, encrypted ${c.row.encrypted} bytes (${c.row.prefix || 'none'})` : 'no member row'}; plain text in: ${c.plain.join(', ') || 'none'}`;
+  const encrypted = !!c.row && c.row.plain === 0 && c.row.encrypted > 0 && /^v1\d$/.test(c.row.prefix) && c.plain.length === 0;
+  return { how, encrypted, files: c.files.join(', ') };
 }
 
 export async function run() {
@@ -51,15 +63,12 @@ export async function run() {
   // Encryption is an Electron fuse, flipped only in the built app; the source
   // run keeps cookies in plain text, so there it only reports what it finds.
   const checkEncrypted = (who, prof) => {
-    const c = cookieOnDisk(prof, site.loginCookie);
-    const how = `${c.row ? `value ${c.row.plain} bytes, encrypted ${c.row.encrypted} bytes (${c.row.prefix || 'none'})` : 'no member row'}; plain text in: ${c.plain.join(', ') || 'none'}`;
+    const { how, encrypted, files } = describeCookie(prof, site.loginCookie);
     if (!BUILT_APP) {
       console.log(`  - skip (${who}): cookie encryption is a fuse of the built app, so the source run can't show it; run npm run test:dist (found: ${how})`);
       return;
     }
-    check(`${who}: the cookie database (${c.files.join(', ')}) holds the login cookie encrypted, not in plain text: ${how}`, () =>
-      assert.ok(c.row && c.row.plain === 0 && c.row.encrypted > 0 && /^v1\d$/.test(c.row.prefix) && c.plain.length === 0, how)
-    );
+    check(`${who}: the cookie database (${files}) holds the login cookie encrypted, not in plain text: ${how}`, () => assert.ok(encrypted, how));
   };
   const privatePage = `${site.url}private/`;
   let agent;
@@ -107,7 +116,9 @@ export async function run() {
       await waitForPage(win.port, (u) => u === url);
     };
     const heading = async (url) => {
-      const s = await pageSession(win.port, url);
+      // Right after a load the view can briefly list no URL; ask again.
+      let s;
+      for (let i = 0; !s; i++) s = await pageSession(win.port, url).catch((e) => (i < 40 ? sleep(250) : Promise.reject(e)));
       const h = await s.waitFor(`document.readyState === 'complete' && document.querySelector('h1')?.textContent`);
       s.close();
       return h;

@@ -1,7 +1,10 @@
 // Smoke test of a built app, run by the release workflow on Linux, Windows and
 // macOS (and locally). Over MCP the app opens the local test site and downloads
 // an MP4, an HLS and a DASH video, which must play. Then the window app opens
-// the test site and a screenshot of its window is saved.
+// the test site and a screenshot of its window is saved. Last, the agent logs
+// in, the app restarts, the login still works, and the built app keeps the
+// login cookie encrypted on disk (the system's key store: DPAPI, Keychain,
+// GNOME keyring, or Chromium's fixed key where there is none, e.g. a CI runner).
 //
 //   DOWNLOADER_APP=<built app> node test/smoke.mjs [--shot <file.png>]
 //
@@ -19,6 +22,7 @@ import ffmpegPath from 'ffmpeg-static';
 import { build, serve, DURATION, BUILT_APP } from './fixtures.mjs';
 import { connect } from './mcp.test.mjs';
 import { launch, windowShot } from './gui.test.mjs';
+import { describeCookie } from './login.test.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shotArg = process.argv.indexOf('--shot');
@@ -116,6 +120,59 @@ async function windowPath(site) {
   }
 }
 
+async function loginPath(site) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'downloader-smoke-login-'));
+  const env = { DOWNLOADER_PROFILE: path.join(tmp, 'profile') };
+  const privatePage = `${site.url}private/`;
+  let agent;
+  try {
+    agent = await connect(env);
+    await agent.call('show_window', { url: `${site.url}login` });
+    await new Promise((r) => setTimeout(r, 1500));
+    await agent.call('window_status', { close: true });
+    let r = await agent.call('open_page', { url: privatePage, wait_seconds: 2 });
+    check(`after a login the members video is found (${r.data.videos.length})`, () => assert.equal(r.data.videos.length, 1));
+    await agent.client.close();
+    rm(agent.tmp);
+    agent = await connect(env);
+    r = await agent.call('open_page', { url: privatePage, wait_seconds: 2 });
+    check(`after a restart the login is remembered (${r.data.videos.length})`, () => assert.equal(r.data.videos.length, 1));
+    await agent.client.close();
+    rm(agent.tmp);
+    agent = null;
+    await new Promise((r) => setTimeout(r, 1000));
+    const { how, encrypted, files } = describeCookie(env.DOWNLOADER_PROFILE, site.loginCookie);
+    if (BUILT_APP) check(`the cookie database (${files}) holds the login encrypted: ${how}`, () => assert.ok(encrypted, how));
+    else console.log(`  - skip: cookie encryption is a fuse of the built app (found: ${how})`);
+  } finally {
+    await agent?.client.close();
+    if (agent) rm(agent.tmp);
+    rm(tmp);
+  }
+}
+
+// A step that hangs (e.g. a Keychain prompt on macOS) fails after a few
+// minutes, with a screenshot of the whole screen on macOS, next to --shot.
+async function bounded(name, minutes, fn) {
+  let timer;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      if (process.platform === 'darwin') {
+        const screen = path.join(path.dirname(shot), 'screen-macos.png');
+        fs.mkdirSync(path.dirname(screen), { recursive: true });
+        spawnSync('screencapture', ['-x', screen]);
+        console.error(`  screenshot of the screen: ${path.relative(root, screen)}`);
+      }
+      reject(new Error(`${name}: no answer after ${minutes} min`));
+    }, minutes * 60 * 1000);
+  });
+  try {
+    await Promise.race([fn(), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 console.log(`Smoke test on ${process.platform}-${process.arch}: ${BUILT_APP ?? 'the app from the source'}`);
 const fixtures = path.join(root, 'test/.fixtures');
 build(fixtures);
@@ -125,6 +182,8 @@ try {
   await agentPath(site);
   console.log('\nWindow');
   await windowPath(site);
+  console.log('\nLogin, kept encrypted');
+  await bounded('the login', 5, () => loginPath(site));
 } catch (e) {
   console.error(`  ✗ ${e.message}`);
   process.exit(1);
