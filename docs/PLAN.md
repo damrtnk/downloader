@@ -4,7 +4,7 @@
 
 - Working on: Milestone 1
 - Stopped at: all tasks of milestone 1 done, 2026-12-06
-- Next: the end check of milestone 1 (user), then milestone 2
+- Next: the end check of milestone 1 (user), then `/milestone` for milestone 2 in a fresh session, then `/finish-milestone`
 
 ## Format
 

@@ -3,7 +3,7 @@
 Mode: `LAB` — an experiment on a blog subdomain. Shared rules for these experiments load automatically from `~/Projects/damrtnk/CLAUDE.md`.
 
 - Speed over perfection: build the simplest thing that works and skip the polish.
-- Plan first, light: `docs/PLAN.md` holds the milestones. When I start working here and it has no task list yet, the first step is `/milestone` for milestone 0, the MVP (research, the stack, the tasks). After my OK, build it right away.
+- Plan first, light: `docs/PLAN.md` holds the milestones. When I start working here and it has no task list yet, the first step is `/milestone` for milestone 0, the MVP (research, the stack, the tasks). Then build it in a fresh session with `/finish-milestone`. Every later milestone goes the same way.
 - Checking that it works is still required: run it and see it behave before calling anything done.
 - Commit straight to `main` and push.
 - Write what we learn to `NOTES.md` as we go.
