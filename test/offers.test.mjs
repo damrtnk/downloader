@@ -1,10 +1,11 @@
 // 2.13 without the app: which hosts count as ads, quality labels, audio-only
-// HLS variants and signed HLS parts.
+// HLS variants and signed HLS parts. 2.18: MPDs found inside a page's text.
 
 import assert from 'node:assert/strict';
 import { isAdUrl, adListSize } from '../src/ads.js';
 import { labelOf } from '../src/core.js';
 import { parseM3u8 } from '../src/hls.js';
+import { findMpds, findEmbedded } from '../src/embedded.js';
 
 const ADS = [
   'https://pubads.g.doubleclick.net/gampad/ads?iu=x',
@@ -73,6 +74,22 @@ export async function run() {
       ]
     )
   );
+  // 2.18: an MPD however the page's data wraps it.
+  const mpd = '<?xml version="1.0"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT6S"><Period><AdaptationSet contentType="video" mimeType="video/mp4"><Representation id="1" width="640" height="360" bandwidth="1"><BaseURL>https://cdn.example/v.mp4?a=1&amp;b=2</BaseURL></Representation></AdaptationSet></Period></MPD>';
+  const json = (x) => JSON.stringify(x).replace(/</g, '\\u003C').replace(/\//g, '\\/');
+  for (const [how, text] of [
+    ['as XML', `<html>${mpd}</html>`],
+    ['JSON-escaped in HTML', `<script>{"dash_manifest":${json(mpd)},"x":1}</script>`],
+    ['a JSON string inside a JSON string', JSON.stringify({ payload: json({ video_dash_manifest: mpd }) })],
+    ['URL-encoded in JSON', JSON.stringify({ manifest: encodeURIComponent(mpd) })],
+    ['in HTML entities', `<div data-x="${mpd.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}"></div>`],
+  ]) {
+    const found = findMpds(text);
+    const m = findEmbedded(text, 'https://www.example/page')[0];
+    check(`an MPD ${how} is found (${found.length}) and read: ${m?.video[0]?.height}p, ${m?.duration} s, ${m?.video[0]?.parts[0].uri}`, () =>
+      assert.ok(found.length === 1 && found[0] === mpd.slice(mpd.indexOf('<MPD')) && m.video[0].parts[0].uri === 'https://cdn.example/v.mp4?a=1&b=2' && m.duration === 6)
+    );
+  }
   return results;
 }
 

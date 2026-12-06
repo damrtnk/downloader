@@ -212,6 +212,38 @@ export async function run() {
       });
     }
 
+    // 2.18: streams named only in the page's data (an MPD inside JSON or HTML,
+    // Bilibili's dash object): every quality, with sound, instead of the pieces.
+    for (const [label, sub] of [
+      ['(a) a URL-encoded MPD in a JSON answer, after the player fetched 360p video-only pieces', 'meta'],
+      ['(b) a JSON-escaped MPD in the page HTML', 'inline'],
+      ['(c) a Bilibili-style dash object in the page, the player fetching 360p and audio pieces', 'bili'],
+    ]) {
+      const vs = (await call('open_page', { url: `${site.url}embedded/${sub}/`, wait_seconds: 4 })).data.videos;
+      check(`${label}: one entry with every quality (${desc(vs)})`, () =>
+        assert.ok(vs.length === 1 && vs[0].kind === 'dash' && vs[0].can_download && vs[0].qualities.join() === '720p,360p' && vs[0].duration_s === DURATION)
+      );
+    }
+    const edrm = (await call('open_page', { url: `${site.url}embedded/drm/`, wait_seconds: 3 })).data.videos;
+    check(`an MPD in the page marked as DRM is refused: "${edrm[0]?.reason}"`, () => assert.ok(edrm.length === 1 && !edrm[0].can_download && /DRM/.test(edrm[0].reason)));
+    for (const [label, sub, quality, expectHeight] of [
+      ['(a) MPD in JSON, best quality', 'meta', undefined, 720],
+      ['(a) MPD in JSON, asked for 360p', 'meta', '360p', 360],
+      ['(c) Bilibili dash, best quality', 'bili', undefined, 720],
+    ]) {
+      const v = (await call('open_page', { url: `${site.url}embedded/${sub}/`, wait_seconds: 4 })).data.videos[0];
+      const started = await call('download_video', { video_id: v.id, quality });
+      assert.ok(!started.isError, `${label}: ${started.data}`);
+      const done = await call('download_status', { download_id: started.data.id, wait_seconds: 60 });
+      assert.equal(done.data.state, 'done', `${label}: ${JSON.stringify(done.data)}`);
+      const p = probe(done.data.file);
+      check(`${label} downloaded: ${path.basename(done.data.file)}, ${p.duration.toFixed(1)} s, ${p.video?.width}x${p.video?.height}, audio: ${p.audio}`, () => {
+        assert.ok(Math.abs(p.duration - DURATION) < 0.5);
+        assert.equal(p.video?.height, expectHeight);
+        assert.ok(p.audio);
+      });
+    }
+
     // 2.13: the main video first, no ads, previews after it; an audio-only
     // variant last; parts that need the playlist's signed query.
     const offers = (await call('open_page', { url: `${site.url}offers/`, wait_seconds: 4 })).data.videos;

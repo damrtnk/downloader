@@ -340,6 +340,38 @@ export async function run() {
       assert.ok(['one', 'fb', 'bili'].every((s) => ['', '-saved'].every((x) => fs.existsSync(path.join(shots212, `window-${s}${x}.png`)))))
     );
 
+    // 2.18: streams named only in the page's data: one entry with every quality, with sound.
+    const shots218 = path.join(proof, '2.18');
+    fs.mkdirSync(shots218, { recursive: true });
+    for (const [label, sub, quality, expectHeight] of [
+      ['(a) a URL-encoded MPD in a JSON answer (360p pieces fetched first)', 'meta', '360p', 360],
+      ['(c) a Bilibili-style dash object', 'bili', null, 720],
+    ]) {
+      const pageUrl = `${site.url}embedded/${sub}/`;
+      await type(pageUrl);
+      await page.waitForFunction(() => document.querySelectorAll('.item').length === 1 && /DASH/.test(document.querySelector('.item').textContent), null, { timeout: 15000 });
+      await page.waitForTimeout(1500); // the player's pieces and the page's data both came: still one entry
+      const texts = await page.$$eval('#list > *, #morelist > *', (els) => els.map((e) => e.textContent.trim().replace(/\s+/g, ' ')));
+      const item = page.locator('.item').first();
+      const options = await item.locator('select option').allInnerTexts();
+      check(`${label}: the window lists one entry, "${texts.join(' | ')}", qualities ${options.join(', ')}`, () =>
+        assert.ok(texts.length === 1 && /Stream \(DASH\)/.test(texts[0]) && options.join() === '720p,360p')
+      );
+      await windowShot(app, pageUrl, path.join(shots218, `window-${sub}.png`));
+      if (quality) await item.locator('select').selectOption(quality);
+      await item.locator('button').click();
+      await item.locator('.dl.ok').waitFor({ timeout: 60000 });
+      const saved = (await item.locator('.dl.ok').innerText()).replace(/^Saved:\s*/, '');
+      const p = probe(saved);
+      check(`${label}: Download${quality ? ` at ${quality}` : ''} saves ${path.basename(saved)}, ${p.duration.toFixed(1)} s, ${p.video?.width}x${p.video?.height}, audio: ${p.audio}`, () =>
+        assert.ok(p.video?.height === expectHeight && p.audio && Math.abs(p.duration - 6) < 0.5)
+      );
+      await windowShot(app, pageUrl, path.join(shots218, `window-${sub}-saved.png`));
+    }
+    check('screenshots saved: .proof/2.18/window-meta.png, window-meta-saved.png, window-bili.png, window-bili-saved.png', () =>
+      assert.ok(['meta', 'bili'].every((s) => ['', '-saved'].every((x) => fs.existsSync(path.join(shots218, `window-${s}${x}.png`)))))
+    );
+
     // 2.13: the main video first, no ads, the previews folded; an audio-only variant last.
     const shots213 = path.join(proof, '2.13');
     fs.mkdirSync(shots213, { recursive: true });
