@@ -1,0 +1,111 @@
+// Builds a local test site with known videos, and serves it.
+//   sample.mp4         a plain file played by a <video> element
+//   hls/master.m3u8    an HLS stream with two qualities (360p, 720p)
+//   alt/master.m3u8    an HLS stream whose audio comes as a separate playlist
+//   drm/master.m3u8    an HLS stream marked as Widevine DRM (must be refused)
+// Every video is 6 seconds long.
+
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import ffmpegPath from 'ffmpeg-static';
+
+export const DURATION = 6;
+
+function ff(args) {
+  execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'inherit' });
+}
+
+const SRC_V = (size) => ['-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=25:duration=${DURATION}`];
+const SRC_A = ['-f', 'lavfi', '-i', `sine=frequency=440:duration=${DURATION}`];
+const ENC = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '50', '-c:a', 'aac', '-b:a', '96k'];
+const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
+
+export function build(dir) {
+  if (fs.existsSync(path.join(dir, 'ready'))) return;
+  fs.rmSync(dir, { recursive: true, force: true });
+  for (const d of ['hls', 'alt', 'drm']) fs.mkdirSync(path.join(dir, d), { recursive: true });
+
+  ff([...SRC_V('640x360'), ...SRC_A, ...ENC, '-movflags', '+faststart', path.join(dir, 'sample.mp4')]);
+
+  // Two qualities and a master playlist.
+  ff([...SRC_V('640x360'), ...SRC_A, ...ENC, ...HLS, '-hls_segment_filename', path.join(dir, 'hls/360_%d.ts'), path.join(dir, 'hls/360.m3u8')]);
+  ff([...SRC_V('1280x720'), ...SRC_A, ...ENC, ...HLS, '-hls_segment_filename', path.join(dir, 'hls/720_%d.ts'), path.join(dir, 'hls/720.m3u8')]);
+  fs.writeFileSync(
+    path.join(dir, 'hls/master.m3u8'),
+    '#EXTM3U\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n360.m3u8\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\n720.m3u8\n'
+  );
+
+  // Video and audio in separate playlists.
+  ff([...SRC_V('640x360'), '-an', ...ENC, ...HLS, '-hls_segment_filename', path.join(dir, 'alt/v_%d.ts'), path.join(dir, 'alt/video.m3u8')]);
+  ff([...SRC_A, '-vn', '-c:a', 'aac', '-b:a', '96k', ...HLS, '-hls_segment_filename', path.join(dir, 'alt/a_%d.ts'), path.join(dir, 'alt/audio.m3u8')]);
+  fs.writeFileSync(
+    path.join(dir, 'alt/master.m3u8'),
+    '#EXTM3U\n' +
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,URI="audio.m3u8"\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,AUDIO="aud"\nvideo.m3u8\n'
+  );
+
+  // A stream that declares Widevine DRM.
+  const media = fs.readFileSync(path.join(dir, 'hls/360.m3u8'), 'utf8').replace(/^(360_)/gm, '../hls/$1');
+  fs.writeFileSync(
+    path.join(dir, 'drm/360.m3u8'),
+    media.replace(
+      '#EXTINF',
+      '#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI="data:text/plain;base64,AAAA",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1"\n#EXTINF'
+    )
+  );
+  fs.writeFileSync(path.join(dir, 'drm/master.m3u8'), '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n360.m3u8\n');
+
+  fs.writeFileSync(
+    path.join(dir, 'index.html'),
+    `<!DOCTYPE html><html><head><title>Test videos</title></head><body style="font-family:sans-serif">
+<h1>Test videos</h1>
+<video src="sample.mp4" width="480" muted autoplay controls></video>
+<p>The page also loads three HLS streams, like a player would.</p>
+<script>
+  for (const u of ['hls/master.m3u8', 'alt/master.m3u8', 'drm/master.m3u8']) fetch(u).then((r) => r.text());
+</script>
+</body></html>`
+  );
+  fs.writeFileSync(path.join(dir, 'ready'), '');
+}
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.mp4': 'video/mp4',
+  '.m3u8': 'application/vnd.apple.mpegurl',
+  '.ts': 'video/mp2t',
+};
+
+// A tiny static server with Range support (video elements need it).
+export function serve(dir) {
+  const server = http.createServer((req, res) => {
+    const p = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+    if (!p.startsWith(dir) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) {
+      const index = path.join(p, 'index.html');
+      if (fs.existsSync(index)) return send(index);
+      res.writeHead(404).end('not found');
+      return;
+    }
+    send(p);
+    function send(file) {
+      const size = fs.statSync(file).size;
+      const type = TYPES[path.extname(file)] || 'application/octet-stream';
+      const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+      if (m) {
+        const start = m[1] ? Number(m[1]) : 0;
+        const end = m[2] ? Number(m[2]) : size - 1;
+        res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' });
+        fs.createReadStream(file, { start, end }).pipe(res);
+      } else {
+        res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes' });
+        fs.createReadStream(file).pipe(res);
+      }
+    }
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
+}

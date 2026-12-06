@@ -36,3 +36,4 @@ Thumbs.db
 
 # Verification screenshots (verifier agent)
 .proof/
+test/.fixtures/

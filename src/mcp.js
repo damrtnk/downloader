@@ -1,0 +1,175 @@
+// The MCP server: the main way to use the app. An agent opens a page, sees the
+// videos the page plays, and downloads them.
+
+import { app } from 'electron';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const json = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
+const fail = (msg) => ({ content: [{ type: 'text', text: msg }], isError: true });
+
+export async function startMcp(api) {
+  const { core, view } = api;
+  const server = new McpServer(
+    { name: 'downloader', version: '0.1.0' },
+    {
+      instructions:
+        'A video downloader with its own built-in browser. Typical flow: open_page(url) → look at the videos it returns ' +
+        '(call list_videos again after a few seconds if the player loads late) → download_video(id) → download_status(id, wait_seconds). ' +
+        'Videos are found by watching what the page loads, so a video only shows up once the page starts loading it. ' +
+        'If nothing shows up, take a screenshot: the page may need a click on a play button or a cookie banner (use click). ' +
+        'DRM-protected and encrypted streams are refused on purpose.',
+    }
+  );
+
+  server.registerTool(
+    'open_page',
+    {
+      title: 'Open a page',
+      description:
+        'Open a web page in the built-in browser and return the videos found on it after waiting. Opening a new page clears the previous list.',
+      inputSchema: {
+        url: z.string().describe('The page address, e.g. https://example.com/watch/123'),
+        wait_seconds: z.number().min(0).max(60).default(5).describe('How long to wait after the page loads for players to start (default 5)'),
+      },
+    },
+    async ({ url, wait_seconds }) => {
+      try {
+        await api.openPage(url);
+      } catch (e) {
+        return fail(`Could not open ${url}: ${e.message}`);
+      }
+      await sleep(wait_seconds * 1000);
+      const s = api.state();
+      return json({ url: s.url, title: s.title, videos: s.videos });
+    }
+  );
+
+  server.registerTool(
+    'list_videos',
+    {
+      title: 'List found videos',
+      description: 'List the videos found on the current page so far. Each has an id for download_video, and can_download/reason.',
+      inputSchema: {
+        wait_seconds: z.number().min(0).max(60).default(0).describe('Wait this long before listing (default 0)'),
+      },
+    },
+    async ({ wait_seconds }) => {
+      await sleep(wait_seconds * 1000);
+      const s = api.state();
+      return json({ url: s.url, title: s.title, videos: s.videos });
+    }
+  );
+
+  server.registerTool(
+    'download_video',
+    {
+      title: 'Download a video',
+      description:
+        'Start downloading a found video. Streams (HLS) are saved as MP4; plain files keep their format. Returns a download id; ' +
+        'use download_status to follow it, or set wait_seconds to wait here.',
+      inputSchema: {
+        video_id: z.string().describe('The id from open_page or list_videos, e.g. "v1"'),
+        folder: z.string().optional().describe('Absolute folder to save into (default: the Downloads folder)'),
+        wait_seconds: z.number().min(0).max(600).default(0).describe('Wait up to this long for the download to finish (default 0)'),
+      },
+    },
+    async ({ video_id, folder, wait_seconds }) => {
+      let dl;
+      try {
+        dl = core.download(video_id, { folder });
+      } catch (e) {
+        return fail(e.message);
+      }
+      dl = await core.waitForDownload(dl.id, wait_seconds * 1000);
+      return json(api.publicDownload(dl));
+    }
+  );
+
+  server.registerTool(
+    'download_status',
+    {
+      title: 'Download status',
+      description: 'Progress of one download (state: downloading, done or failed; file path when done), or of all downloads if no id is given.',
+      inputSchema: {
+        download_id: z.string().optional().describe('The id from download_video, e.g. "d1"'),
+        wait_seconds: z.number().min(0).max(600).default(0).describe('Wait up to this long for the download to finish (default 0)'),
+      },
+    },
+    async ({ download_id, wait_seconds }) => {
+      if (!download_id) return json(core.listDownloads().map(api.publicDownload));
+      try {
+        const dl = await core.waitForDownload(download_id, wait_seconds * 1000);
+        return json(api.publicDownload(dl));
+      } catch (e) {
+        return fail(e.message);
+      }
+    }
+  );
+
+  server.registerTool(
+    'screenshot',
+    {
+      title: 'Screenshot the page',
+      description: 'See the current page as an image. Its pixel coordinates are the ones click uses.',
+      inputSchema: {},
+    },
+    async () => {
+      const { width } = view.getBounds();
+      // A hidden window paints lazily, so a capture can fail or hang: retry with a time limit.
+      let img = null;
+      let lastError = 'nothing painted yet';
+      if (api.offscreen) {
+        const f = api.lastFrame();
+        if (f && !f.isEmpty()) img = f;
+      }
+      for (let i = 0; i < 5 && !img; i++) {
+        try {
+          view.webContents.invalidate();
+          const shot = await Promise.race([view.webContents.capturePage(), sleep(2000).then(() => null)]);
+          if (shot && !shot.isEmpty()) img = shot;
+          else lastError = shot ? 'empty image' : 'capture timed out';
+        } catch (e) {
+          lastError = e.message;
+        }
+        if (!img) await sleep(300);
+      }
+      if (!img) return fail(`Could not take a screenshot (${lastError}). Try again in a moment.`);
+      if (img.getSize().width !== width) img = img.resize({ width });
+      return { content: [{ type: 'image', data: img.toPNG().toString('base64'), mimeType: 'image/png' }] };
+    }
+  );
+
+  server.registerTool(
+    'click',
+    {
+      title: 'Click on the page',
+      description: 'Click at a point of the page, in screenshot pixels: to press a play button or close a cookie banner. Returns the videos found after the click.',
+      inputSchema: {
+        x: z.number().describe('Pixels from the left of the screenshot'),
+        y: z.number().describe('Pixels from the top of the screenshot'),
+        wait_seconds: z.number().min(0).max(60).default(2).describe('Wait after the click before listing videos (default 2)'),
+      },
+    },
+    async ({ x, y, wait_seconds }) => {
+      const wc = view.webContents;
+      x = Math.round(x);
+      y = Math.round(y);
+      wc.sendInputEvent({ type: 'mouseMove', x, y });
+      wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+      await sleep(wait_seconds * 1000);
+      const s = api.state();
+      return json({ url: s.url, title: s.title, videos: s.videos });
+    }
+  );
+
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  // When the agent goes away, so does the app.
+  process.stdin.on('end', () => app.quit());
+  process.stdin.on('close', () => app.quit());
+  console.error('[mcp] downloader ready');
+}
