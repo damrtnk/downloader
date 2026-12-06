@@ -21,7 +21,8 @@ export async function startMcp(api) {
         'Videos are found by watching what the page loads, so a video only shows up once the page starts loading it. ' +
         'If nothing shows up, take a screenshot: the page may need a click on a play button or a cookie banner (use click). ' +
         'If the page needs a login or a captcha, use show_window and let the user do it; the login is remembered. ' +
-        'DRM-protected and encrypted streams are refused on purpose.',
+        'DRM-protected and encrypted streams are refused on purpose. ' +
+        'An entry of kind "unsupported" means the page plays a video whose format the app cannot read yet; it cannot be downloaded.',
     }
   );
 
@@ -69,7 +70,7 @@ export async function startMcp(api) {
     {
       title: 'Download a video',
       description:
-        'Start downloading a found video. Streams (HLS, DASH) are saved as MP4 at the best quality unless you pick one; plain files keep their format. Returns a download id; ' +
+        'Start downloading a found video. Streams (HLS, DASH, Vimeo's JSON) are saved as MP4 at the best quality unless you pick one; plain files keep their format. Returns a download id; ' +
         'use download_status to follow it, or set wait_seconds to wait here.',
       inputSchema: {
         video_id: z.string().describe('The id from open_page or list_videos, e.g. "v1"'),

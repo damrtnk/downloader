@@ -248,6 +248,51 @@ export async function run() {
     check('screenshots saved: .proof/2.7/empty-bar.png, search-results.png, result-opened.png, address-example-org.png, address-localhost.png', () =>
       assert.ok(['empty-bar', 'search-results', 'result-opened', 'address-example-org', 'address-localhost'].every((f) => fs.existsSync(path.join(shots, `${f}.png`))))
     );
+
+    // 2.11: a page playing Vimeo's own JSON manifest, its DRM twin, and a page
+    // whose video parts match no known format.
+    const shots211 = path.join(proof, '2.11');
+    fs.mkdirSync(shots211, { recursive: true });
+    await type(`${site.url}vimeo/`);
+    const vimeoItem = page.locator('.item', { hasText: 'Stream (Vimeo)' });
+    await vimeoItem.waitFor({ timeout: 15000 });
+    await page.waitForTimeout(1000); // the player's parts come after the manifest: no extra line may show up
+    const vItems = await page.$$eval('#list > *', (els) => els.map((e) => e.innerText));
+    const vOptions = await vimeoItem.locator('select option').allInnerTexts();
+    check(`the window lists the Vimeo JSON stream with both qualities: "${vItems.join(' | ').replace(/\s+/g, ' ')}" (${vOptions.join(', ')})`, () =>
+      assert.ok(vItems.length === 1 && /Stream \(Vimeo\) · 2 qualities · 720p · 6 s/.test(vItems[0]) && vOptions.join() === '720p,360p')
+    );
+    await windowShot(app, `${site.url}vimeo/`, path.join(shots211, 'window-vimeo.png'));
+    await vimeoItem.locator('select').selectOption('360p');
+    await vimeoItem.locator('button').click();
+    await vimeoItem.locator('.dl.ok').waitFor({ timeout: 60000 });
+    const vSaved = (await vimeoItem.locator('.dl.ok').innerText()).replace(/^Saved:\s*/, '');
+    const vp = probe(vSaved);
+    check(`Download at 360p saves it from the window: ${path.basename(vSaved)}, ${vp.duration.toFixed(1)} s, ${vp.video?.width}x${vp.video?.height}, audio: ${vp.audio}`, () =>
+      assert.ok(vp.video?.height === 360 && vp.audio && Math.abs(vp.duration - 6) < 0.5)
+    );
+    await windowShot(app, `${site.url}vimeo/`, path.join(shots211, 'window-vimeo-saved.png'));
+
+    await type(`${site.url}vimeodrm/`);
+    const drmItem = page.locator('.item', { hasText: 'Stream (Vimeo)' });
+    await drmItem.locator('.why').waitFor({ timeout: 15000 });
+    const drmWhy = await drmItem.locator('.why').innerText();
+    const drmDisabled = await drmItem.locator('button').isDisabled();
+    check(`the Vimeo stream with DRM shows the reason, Download disabled: "${drmWhy}"`, () => assert.ok(/DRM/.test(drmWhy) && drmDisabled));
+    await windowShot(app, `${site.url}vimeodrm/`, path.join(shots211, 'window-vimeo-drm.png'));
+
+    await type(`${site.url}unknown/`);
+    const line = page.locator('[data-testid="unsupported"]');
+    await line.waitFor({ timeout: 15000 });
+    const lineText = await line.innerText();
+    const listText = await page.$$eval('#list > *', (els) => els.map((e) => e.innerText));
+    check(`a page fetching parts of an unknown format shows one line: "${lineText}"`, () =>
+      assert.ok(listText.length === 1 && lineText === "A video is playing, but its format isn't supported yet.")
+    );
+    await windowShot(app, `${site.url}unknown/`, path.join(shots211, 'window-unsupported.png'));
+    check('screenshots saved: .proof/2.11/window-vimeo.png, window-vimeo-saved.png, window-vimeo-drm.png, window-unsupported.png', () =>
+      assert.ok(['window-vimeo', 'window-vimeo-saved', 'window-vimeo-drm', 'window-unsupported'].every((f) => fs.existsSync(path.join(shots211, `${f}.png`))))
+    );
   } finally {
     await app.browser.close().catch(() => {});
     await new Promise((r) => {
