@@ -381,9 +381,14 @@ YouTube, researched 2026-12-06, not built: OLG Hamburg (21 Nov 2024, 5 U 54/23) 
 |---|---|---|---|---|---|---|---|
 | window (`node test/youtube-real.mjs`) | 480p (as played) | 23.9 s | 8.3 MB | 184.66 s | 854x358 AV1 | Opus | no error |
 | MCP (same run) | 480p (as played) | 19.9 s | 8.3 MB | 184.66 s | 854x358 AV1 | Opus | no error |
+| window, built AppImage (`DOWNLOADER_APP=dist/downloader-linux-x64.AppImage node test/youtube-real.mjs`) | 480p (as played) | 22.0 s | 8.3 MB | 184.66 s | 854x358 AV1 | Opus | no error |
+| MCP, built AppImage (same run) | 480p (as played) | 20.1 s | 8.3 MB | 184.66 s | 854x358 AV1 | Opus | no error |
+| `node test/real.mjs <the page>` (lowest quality) | 144p | | 3.9 MB | 185 s | 256x128 | yes | |
 | MCP, 3 runs (scratch client) | 1080p | 17.4 s, 18.7 s, 47.5 s (one reload after a stall) | 29 MB | 184.66 s | 2048x858 AV1 | Opus | |
 | MCP, same 3 runs | 480p (as played, after a 1080p) | 24.0 s, 17.8 s, 22.3 s | 8.3 MB | 184.66 s | | | |
 | MCP, earlier code | 720p, 144p | 23.0 s and 15.9 s, 21.1 s | 11.8 MB, 3.9 MB | | | | |
+
+Al Jazeera, `node test/real.mjs <the page>`, hidden: one entry, the HLS stream (5 qualities, 2848 s), downloaded at 270p (186.1 MB); a scratch MCP client listing at 2, 4, 6, 10 and 20 s after Play got nothing until the HLS arrived, never the pre-roll (logged as `GOOGLEVIDEO` and dropped). `npm test`: 191 checks; `npm run test:dist`: 193.
 
 Before the reload after asking for a quality, 1080p failed in 2 of 4 runs (stuck at 14 %, the switch above).
 
