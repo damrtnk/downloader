@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { build, serve, DURATION } from './fixtures.mjs';
+import { build, serve, DURATION, BUILT_APP } from './fixtures.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const proof = path.join(root, '.proof');
@@ -28,8 +28,8 @@ export async function connect(extraEnv = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'downloader-test-'));
   const downloads = path.join(tmp, 'downloads');
   const transport = new StdioClientTransport({
-    command: path.join(root, 'bin/downloader-mcp'),
-    args: [],
+    command: BUILT_APP ?? path.join(root, 'bin/downloader-mcp'),
+    args: BUILT_APP ? ['--mcp'] : [],
     env: { ...process.env, DOWNLOADER_DIR: downloads, DOWNLOADER_PROFILE: path.join(tmp, 'profile'), ...extraEnv },
     stderr: 'ignore',
   });

@@ -8,19 +8,28 @@
   "scripts": {
     "start": "electron .",
     "mcp": "electron . --mcp",
-    "test": "node test/run.mjs"
+    "test": "node test/run.mjs",
+    "dist": "electron-builder && node build/dist-sizes.mjs",
+    "test:dist": "DOWNLOADER_APP=dist/downloader-linux-x64.AppImage node test/run.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "electron": "^45.6.1",
     "fast-xml-parser": "^5.12.1",
     "ffmpeg-static": "^5.3.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "playwright": "^1.65.2"
   },
   "allowScripts": {
     "ffmpeg-static@5.3.0": true
-  }
+  },
+  "author": {
+    "name": "damrtnk",
+    "email": "d@damrtnk.com"
+  },
+  "homepage": "https://downloader.damrtnk.com",
+  "desktopName": "downloader.desktop"
 }

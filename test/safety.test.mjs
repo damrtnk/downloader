@@ -60,8 +60,31 @@ export async function run() {
     check(`it downloads when asked: ${path.basename(dl.data.file)}`, () => assert.equal(dl.data.state, 'done'));
 
     const pids = processTree(agent.transport.pid);
-    const listening = execFileSync('ss', ['-Hlntup']).toString().split('\n').filter((l) => [...pids].some((p) => l.includes(`pid=${p},`)));
+    const ours = (l) => [...pids].some((p) => l.includes(`pid=${p},`));
+    const listening = execFileSync('ss', ['-Hlntup']).toString().split('\n').filter(ours);
     check(`the app (${pids.size} processes) opens no network port (${listening.length} listening sockets)`, () => assert.equal(listening.length, 0));
+    // Nothing phones home: every connection goes to this computer (the test site).
+    const away = execFileSync('ss', ['-Hntup']).toString().split('\n').filter(ours).filter((l) => !/\s(127\.0\.0\.1|\[::1\]|\[::ffff:127\.0\.0\.1\]):\d+\s+users:/.test(l));
+    check(`it connects nowhere but this computer (${away.length} connections elsewhere)`, () => assert.equal(away.length, 0, away.join('\n')));
+
+    // Chromium's sandbox is on: no process runs with --no-sandbox, and every
+    // page process runs under a seccomp filter (Seccomp: 2 in /proc).
+    const read = (pid, f) => {
+      try {
+        return fs.readFileSync(`/proc/${pid}/${f}`, 'utf8');
+      } catch {
+        return '';
+      }
+    };
+    // Processes forked from Chromium's zygote rewrite their command line as one
+    // space-separated string, so it is searched as text.
+    const cmdlines = [...pids].map((pid) => ({ pid, cmd: read(pid, 'cmdline').replaceAll('\0', ' ') }));
+    const noSandbox = cmdlines.filter((c) => / --no-sandbox( |$)/.test(c.cmd));
+    const renderers = cmdlines.filter((c) => / --type=renderer( |$)/.test(c.cmd));
+    const filtered = renderers.filter((c) => /^Seccomp:\s+2$/m.test(read(c.pid, 'status')));
+    check(`the sandbox is on: ${noSandbox.length} processes with --no-sandbox, ${filtered.length} of ${renderers.length} page processes under seccomp`, () =>
+      assert.ok(noSandbox.length === 0 && renderers.length > 0 && filtered.length === renderers.length)
+    );
   } finally {
     await agent.client.close();
     fs.rmSync(agent.tmp, { recursive: true, force: true });

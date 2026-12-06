@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
-import { build, serve } from './fixtures.mjs';
+import { build, serve, BUILT_APP } from './fixtures.mjs';
 import { probe } from './mcp.test.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -50,7 +50,9 @@ async function captureTarget(port, urlPrefix) {
 // Playwright to it over CDP (Playwright's own Electron launcher hangs on this app).
 async function launch(env) {
   const port = 9300 + Math.floor(Math.random() * 500);
-  const proc = spawn(path.join(root, 'node_modules/.bin/electron'), [root, `--remote-debugging-port=${port}`], {
+  const debug = `--remote-debugging-port=${port}`;
+  const [command, args] = BUILT_APP ? [BUILT_APP, [debug]] : [path.join(root, 'node_modules/.bin/electron'), [root, debug]];
+  const proc = spawn(command, args, {
     env: { ...process.env, ...env },
     stdio: 'ignore',
   });

@@ -7,8 +7,12 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import ffmpegPath from 'ffmpeg-static';
+import ffmpegStatic from 'ffmpeg-static';
 import { parseM3u8 } from './hls.js';
+
+// In the installed app ffmpeg sits outside the asar archive (asarUnpack), next to
+// its license file.
+const ffmpegPath = ffmpegStatic.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
 
 const CONCURRENCY = 6;
 const RETRIES = 3;

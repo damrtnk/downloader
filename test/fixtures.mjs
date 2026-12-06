@@ -20,6 +20,10 @@ import ffmpegPath from 'ffmpeg-static';
 
 export const DURATION = 6;
 
+// The tests drive the app from the source, or a built app when DOWNLOADER_APP
+// names one (npm run test:dist: DOWNLOADER_APP=dist/downloader-linux-x64.AppImage).
+export const BUILT_APP = process.env.DOWNLOADER_APP ? path.resolve(process.env.DOWNLOADER_APP) : null;
+
 function ff(args) {
   execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'inherit' });
 }

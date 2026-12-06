@@ -1,0 +1,57 @@
+# Packs the app with electron-builder. `npm run dist` builds the installers of
+# the system it runs on into dist/ (Linux: AppImage and .deb; Windows: an
+# unsigned installer; macOS: an Apple Silicon .dmg, signed ad hoc).
+# The file names are fixed, so releases/latest/download/<file> links never change.
+appId: com.damrtnk.downloader
+productName: Downloader
+directories:
+  output: dist
+  buildResources: build
+files:
+  - src/**
+  - package.json
+asar: true
+# ffmpeg must run from a real file, so it stays outside the asar archive,
+# with its license (ffmpeg.LICENSE) and README next to it.
+asarUnpack:
+  - node_modules/ffmpeg-static/**
+npmRebuild: false
+# No auto-update and nothing that phones home: no update feed is written.
+publish: null
+# The static AppImage runtime: runs without FUSE 2 (not installed on Ubuntu
+# 24.04 by default), and its desktop entry has no --no-sandbox. The default
+# (legacy, "0.0.0") needs libfuse2 and adds --no-sandbox.
+toolsets:
+  appimage: "1.0.3"
+
+linux:
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  icon: build/icon.png
+  category: AudioVideo
+  executableName: downloader
+  # The window's app_id / WM_CLASS matches the .desktop file, so the desktop
+  # shows the app's icon for its window.
+  syncDesktopName: true
+  synopsis: Agent-first video downloader with a built-in browser
+  artifactName: downloader-linux-x64.${ext}
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.png
+  artifactName: downloader-windows-x64-setup.${ext}
+
+mac:
+  target:
+    - target: dmg
+      arch: [arm64]
+  icon: build/icon.png
+  category: public.app-category.video
+  # Ad hoc signature: without one macOS calls an unsigned arm64 app "damaged".
+  identity: "-"
+  artifactName: downloader-macos-arm64.${ext}

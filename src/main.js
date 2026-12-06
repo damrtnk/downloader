@@ -3,7 +3,7 @@
 //   electron . --mcp    an MCP server on stdin/stdout, for agents (window hidden;
 //                       add --show to watch what the agent does)
 
-import { app, BrowserWindow, WebContentsView, session, ipcMain } from 'electron';
+import { app, BrowserWindow, WebContentsView, session, ipcMain, dialog } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Core } from './core.js';
@@ -13,6 +13,7 @@ const MCP = process.argv.includes('--mcp');
 const SHOW = !MCP || process.argv.includes('--show');
 const TOPBAR = 48;
 const PANEL = 360;
+const ICON = path.join(here, 'icon.png');
 
 // The agent gets its own profile so it can run next to the window app.
 if (MCP) app.setPath('userData', path.join(app.getPath('appData'), 'downloader-agent'));
@@ -21,12 +22,27 @@ if (process.env.DOWNLOADER_PROFILE) app.setPath('userData', process.env.DOWNLOAD
 // Every page runs in Chromium's sandbox, with no access to Node.js or the computer.
 app.enableSandbox();
 
+// The app never opens pages without the sandbox. The AppImage's launcher adds
+// --no-sandbox by itself where the system blocks the sandbox (Ubuntu 24.04 and
+// later, through AppArmor); the .deb installs a profile that allows it.
+if (process.argv.includes('--no-sandbox') || app.commandLine.hasSwitch('no-sandbox')) {
+  const msg =
+    "Downloader opens web pages only inside Chromium's sandbox, and this system blocks the sandbox for this copy of the app " +
+    '(Ubuntu 24.04 and later do this for AppImages). Install the .deb instead: it sets the sandbox up.';
+  if (MCP) console.error(msg);
+  else dialog.showErrorBox('Downloader cannot start safely', msg);
+  app.exit(1);
+}
+
 // Like a normal browser that says no: pages get only these permissions.
 const ALLOWED_PERMISSIONS = new Set(['fullscreen', 'clipboard-sanitized-write']);
 function lockDown(ses) {
   ses.setPermissionRequestHandler((_wc, permission, cb) => cb(ALLOWED_PERMISSIONS.has(permission)));
   ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
   ses.setDevicePermissionHandler(() => false); // USB, HID, serial
+  // Nothing phones home: the spell checker would download its dictionaries from Google.
+  ses.setSpellCheckerEnabled(false);
+  ses.setSpellCheckerLanguages([]);
 }
 
 // Keep stdout clean for the MCP protocol: logs go to stderr.
@@ -69,7 +85,8 @@ app.whenReady().then(async () => {
     height: 800,
     show: SHOW,
     title: 'Downloader',
-    webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
+    icon: ICON,
+    webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
   win.removeMenu();
   // The app's own UI never leaves its local page (it has the app's controls).
@@ -85,6 +102,7 @@ app.whenReady().then(async () => {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      spellcheck: false,
       backgroundThrottling: false,
       autoplayPolicy: 'no-user-gesture-required',
       // A hidden window stops painting, so the agent's browser renders offscreen.
@@ -164,7 +182,8 @@ app.whenReady().then(async () => {
           width: 1100,
           height: 800,
           title: 'Downloader: log in, then close this window',
-          webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false },
+          icon: ICON,
+          webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
         });
         api.loginWindow.removeMenu();
         api.loginWindow.on('page-title-updated', (e) => e.preventDefault());
