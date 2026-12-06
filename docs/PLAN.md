@@ -3,7 +3,7 @@
 ## Now
 
 - Working on: Milestone 2
-- Stopped at: 2.2 done, 2026-12-06
+- Stopped at: 2.3 built up to the step before going public (LICENSE, README, history scan empty, preview in `.proof/2.3/readme-preview.png`), 2026-12-06. Waiting for the OK to make the repo public.
 - Next: 2.3 README and the history scan (stops before the repo goes public; asks together about the first release in 2.4), then 2.4, 2.5 (YOUR STEP), 2.6
 
 ## Format
@@ -73,6 +73,7 @@ Decided 2026-12-06 (planning): fully open source, the repo goes public. The READ
   - Done when: a run started by hand passes on all three runners; the three window screenshots are saved in `.proof/2.4/`; release v0.1.0 lists the four files; `curl -sIL` on each `releases/latest/download/<file>` link ends in `200` with that file's size; the AppImage downloaded from the release passes the MCP test on this machine.
   - Note from 2.1: `electron-builder.yml` already has the Windows (nsis x64) and macOS (dmg arm64, `identity: "-"`) targets and file names; `npm run dist` builds the targets of the system it runs on, then prints the files and sizes. `publish: null` (no update feed), so the release is published another way (e.g. `gh release create`). `npm run test:dist` sets `DOWNLOADER_APP` the POSIX way; on Windows set the env var in the workflow and point it at the installed or unpacked app (`dist/win-unpacked/Downloader.exe`, `dist/mac-arm64/Downloader.app/Contents/MacOS/Downloader`). The safety test's sandbox and connection checks read `/proc` and `ss`, so they are Linux only. The proof screenshot came from a throwaway script (CDP capture of the window plus `_NET_WM_ICON` via xprop under Xwayland, `NOTES.md`).
   - Note from 2.2: the README's agent commands (2.3) should assume the installed app lives at `%LOCALAPPDATA%\Programs\downloader\Downloader.exe` (Windows, read from electron-builder's source: a one-click per-user install uses the package name for the folder) and `/Applications/Downloader.app/Contents/MacOS/Downloader` (macOS), and that `--mcp` works over stdio there. Check both on the runners and fix the README if either differs.
+  - Note from 2.3: the README (the only place with downloads, install steps and agent commands, since the site links to GitHub) states as fact, unmarked: Windows installs per user without admin at `C:\Users\<you>\AppData\Local\Programs\downloader\Downloader.exe` (written out in full instead of `%LOCALAPPDATA%`, which only cmd expands, not PowerShell), SmartScreen shows More info → Run anyway; macOS at `/Applications/Downloader.app/Contents/MacOS/Downloader`, Open Anyway in Privacy & Security; `--mcp` over stdio on both. Fix the README sections "Install" and "Use it from an agent" if a runner shows otherwise.
 - [ ] 2.5 The page goes live on downloader.damrtnk.com
   - What: the Worker `downloader` serves `site/`, following recipe `cloudflare-static-site.md` plus a Root directory, which the recipe hasn't used yet. **First public deploy of this subdomain**: asked again first.
   - **YOUR STEP** (about 10 minutes, in a browser logged into GitHub as `damrtnk`; Claude checks these clicks against Cloudflare's docs before giving them to you):

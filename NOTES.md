@@ -121,6 +121,28 @@ Sources: electron.build (multi-platform-build, code-signing-mac, appimage), gith
 - `pgrep -f <pattern>` or `pkill -f <pattern>` inside a Bash tool command matches the tool's own shell, because the pattern is in its command line. pkill killed that shell (exit 144) and pgrep reported "still running" for a process that was gone. Use `pgrep -fa … | grep -v pgrep`, or `ss -ltn` for ports.
 - Windows install folder, read from electron-builder's source (`getWindowsInstallationDirName`): a one-click per-user NSIS install goes to `%LOCALAPPDATA%\Programs\<package name>`, so the app is `…\Programs\downloader\Downloader.exe` (lowercase folder, the exe named after productName). Unproven until a Windows runner installs it (2.4); the README (2.3) needs it for the agent command.
 
+### 2026-12-06 — Task 2.3 (ready to go public)
+
+- The README is the only place with the downloads, install steps and agent commands (the site only links to GitHub). Plain sections, no badges. Its picture `docs/window.png` (92 KB, 1282×765, PNG8 with 218 colors and a 1 px border, via `magick … -strip -colors 256 PNG8:`) is a real capture of the window on the local Mandelbrot demo page from 2.2, made with the 2.2 throwaway script plus one change: the address bar loses focus first (`document.activeElement.blur()`), so no focus ring shows. Nothing in it shows a home folder.
+- Windows agent command: the README writes the path out (`C:\Users\<you>\AppData\Local\…`), because `%LOCALAPPDATA%` expands only in cmd and `$env:LOCALAPPDATA` only in PowerShell.
+- Preview of the README the way GitHub renders it, without pushing it public: `gh api markdown` with `{"mode":"gfm","context":"damrtnk/downloader"}` returns GitHub's HTML (code highlighting included, relative image paths left as they are); wrapped in a page with a small GitHub-like stylesheet and captured with Playwright (`.proof/2.3/readme-preview.png`). No GitHub stylesheet package was installed, so fonts and spacing are close, not exact.
+- History scan, 2026-12-06, 26 commits on every branch (`--all`), local tools only. `$PRIVATE` holds the surname and `gmail\.com`, set in the shell and never written into a file (the surname also catches the private email address).
+
+  ```sh
+  # 1. Every author and committer
+  git log --all --format='%an <%ae>%n%cn <%ce>' | sort | uniq -c
+  # 2. Keys, tokens, personal data and home paths in every diff, commit message and identity
+  git log --all -p --format='commit %H%n%an <%ae> | %cn <%ce>%n%B' | grep -nEi \
+    -e 'gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|(api[_-]?(key|token)|secret|passw(or)?d|token)["'\'' ]*[:=] *["'\''][^"'\'' ]{8,}' \
+    -e "$PRIVATE" -e '/home/[a-z]|/Users/[a-z]|Users\\[A-Za-z0-9]'
+  # 3. Secret-looking file names ever committed
+  git log --all --name-only --format= | sort -u | grep -Ei '(^|/)\.env|\.(pem|key|p12|pfx)$|id_(rsa|ed25519)|credentials|secrets?/|\.npmrc$|\.netrc$|\.dev\.vars$'
+  ```
+
+  Output: 1 prints only `52 david <266571878+damrtnk@users.noreply.github.com>` (GitHub's no-reply address, kept on purpose); 2 and 3 print nothing (grep exit 1). The patterns are written so they don't match their own text, so the scan stays empty with this note in the history.
+- Done by hand around it: a looser first pass (any `secret`, `password`, `token` word) found only prose and the test site's `private/secret.mp4`. Long token-like strings outside the lockfiles are only the Widevine and PlayReady system IDs (`edef8ba9-…`, `9a04f079-…`), public constants for spotting DRM. Every email in history: the no-reply address, `d@damrtnk.com`, `noreply@anthropic.com` (Co-Authored-By) and `i@izs.me` (an npm package author in the lockfile). No home paths. No personal background (the brand's "Who I am") in any commit. The four binaries ever committed (`build/icon.png`, `src/icon.png`, the Inter font, and `site/public/app.webp`, a window capture from 2.2 that was later deleted but stays in history) have no metadata with paths or names; the capture shows only `http://localhost:8642/` and the demo page.
+- Biggest blobs in history: `package-lock.json` 170 KB, `site/package-lock.json` 69 KB, the Inter font 41 KB, `site/public/app.webp` 34 KB; nothing large committed by mistake. `.gitignore` covers `dist/`, `.proof/`, `node_modules/` (also `site/`), `test/.fixtures/`, `.wrangler/` and `.env*` (checked with `git check-ignore`). Browser profiles never land in the repo: the app keeps them in the system's app-data folder and the tests in the OS temp folder.
+
 ## Ideas
 
 - Plain AES-128 encrypted HLS (no DRM): decide whether it is legal to support.
