@@ -17,6 +17,13 @@
 //                      pieces through bytestart/byteend in the query (Facebook style)
 //   pieces/bili/       a video-only and an audio-only .m4s, both served as video/mp4,
 //                      fetched in pieces through Range headers (Bilibili style)
+//   embedded/meta/     the player fetches a video-only 360p file in query pieces (no audio),
+//                      then a JSON answer that carries a URL-encoded DASH manifest (MPD) with
+//                      720p, 360p and an audio file (Instagram/Facebook style)
+//   embedded/inline/   the same MPD JSON-escaped (\u003CMPD) in the page's HTML (Facebook style)
+//   embedded/drm/      an MPD marked as Widevine DRM in the page's HTML (must be refused)
+//   embedded/bili/     a Bilibili-style page: window.__playinfo__ holds a `dash` object with
+//                      720p, 360p and audio; the player fetches 360p and audio in Range pieces
 //   offers/            a main video with sound, 5 ad videos from ad-network host names
 //                      (mapped to this server, see HOST_RULES) and 3 short muted previews
 //   audioonly/         an HLS stream with 720p, 360p and an audio-only variant
@@ -52,7 +59,7 @@ const ENC = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '
 const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 
 // Bump when the site changes, so an old built copy is rebuilt.
-const VERSION = '2.14';
+const VERSION = '2.18';
 
 // Ad-network host names the test pages use, all mapped to this machine by
 // Chromium's --host-resolver-rules, so no request leaves it.
@@ -115,6 +122,7 @@ export function build(dir) {
   buildPieces(dir);
   buildOffers(dir);
   buildConsent(dir);
+  buildEmbedded(dir);
 
   // Behind a login
   fs.copyFileSync(path.join(dir, 'sample.mp4'), path.join(dir, 'private/secret.mp4'));
@@ -449,6 +457,81 @@ function buildConsent(dir) {
   );
 }
 
+// 2.18: streams named only in the page's data. Reuses 2.12's fragmented files.
+function buildEmbedded(dir) {
+  const d = (p) => path.join(dir, 'embedded', p);
+  for (const sub of ['meta', 'inline', 'drm', 'bili']) fs.mkdirSync(d(sub), { recursive: true });
+  const src = (f) => path.join(dir, 'pieces/fb', f);
+  for (const f of ['v720.mp4', 'v360.mp4', 'audio.mp4']) fs.copyFileSync(src(f), d(`meta/${f}`));
+  fs.copyFileSync(src('v720.mp4'), d('bili/12345-1-30064.m4s'));
+  fs.copyFileSync(src('v360.mp4'), d('bili/12345-1-30016.m4s'));
+  fs.copyFileSync(src('audio.mp4'), d('bili/12345-1-30216.m4s'));
+  const size = (p) => fs.statSync(d(p)).size;
+  // Like Facebook's: one file per track (SegmentBase), addresses in BaseURL.
+  const mpd = (base, protection = '') => `<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" minBufferTime="PT2S" type="static" mediaPresentationDuration="PT${DURATION}S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period duration="PT${DURATION}S">
+<AdaptationSet segmentAlignment="true" contentType="video" mimeType="video/mp4">${protection}
+<Representation id="v720" codecs="avc1.64001f" width="1280" height="720" bandwidth="1500000"><BaseURL>${base}v720.mp4</BaseURL><SegmentBase indexRange="0-0"><Initialization range="0-0"/></SegmentBase></Representation>
+<Representation id="v360" codecs="avc1.64001e" width="640" height="360" bandwidth="500000"><BaseURL>${base}v360.mp4</BaseURL><SegmentBase indexRange="0-0"><Initialization range="0-0"/></SegmentBase></Representation>
+</AdaptationSet>
+<AdaptationSet contentType="audio" mimeType="audio/mp4"><Representation id="a" codecs="mp4a.40.2" bandwidth="96000"><BaseURL>${base}audio.mp4</BaseURL><SegmentBase indexRange="0-0"><Initialization range="0-0"/></SegmentBase></Representation></AdaptationSet>
+</Period></MPD>`;
+  const jsonEscaped = (x) => JSON.stringify(x).replace(/</g, '\\u003C').replace(/\//g, '\\/');
+  // (a) The JSON answer, the MPD URL-encoded in it.
+  fs.writeFileSync(d('meta/data.json'), JSON.stringify({ data: { media: { id: '1', video_dash_manifest_encoded: encodeURIComponent(mpd('')), has_audio: true } } }));
+  fs.writeFileSync(
+    d('meta/index.html'),
+    `<!DOCTYPE html><html><head><title>Embedded MPD in JSON</title></head><body style="font-family:sans-serif">
+<h1>Embedded MPD in JSON</h1><p>A stand-in player: it fetches the 360p video file in pieces (no audio), then the page's JSON, which names every quality and the audio in a URL-encoded MPD.</p><script>
+(async () => {
+  const size = ${size('meta/v360.mp4')};
+  for (let at = 0; at < size; at += 100000) await (await fetch('v360.mp4?oh=' + at + '&bytestart=' + at + '&byteend=' + (Math.min(size, at + 100000) - 1))).arrayBuffer();
+  await new Promise((r) => setTimeout(r, 800));
+  await (await fetch('data.json')).json();
+  document.title += ' (played)';
+})();
+</script></body></html>`
+  );
+  // (b) The MPD JSON-escaped in the page's own HTML, as Facebook's pages carry it.
+  const inline = (title, x) => `<!DOCTYPE html><html><head><title>${title}</title></head><body style="font-family:sans-serif">
+<h1>${title}</h1><p>The page's HTML carries a DASH manifest in its JSON.</p>
+<script type="application/json">{"require":[["VideoPlayer",{"videoDeliveryLegacyFields":{"dash_manifest_xml_string":${x}}}]]}</script>
+</body></html>`;
+  fs.writeFileSync(d('inline/index.html'), inline('Embedded MPD in HTML', jsonEscaped(mpd('../meta/'))));
+  const widevine = '<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed" value="Widevine"/>';
+  fs.writeFileSync(d('drm/index.html'), inline('Embedded MPD with DRM', jsonEscaped(mpd('../meta/', widevine))));
+  // (c) Bilibili: window.__playinfo__ with its `dash` object; the player fetches 360p and the audio.
+  const track = (id, file, w, h, bw, codecs) => ({ id, baseUrl: new URL(file, 'http://x/embedded/bili/').pathname, base_url: new URL(file, 'http://x/embedded/bili/').pathname, backupUrl: null, bandwidth: bw, mimeType: w ? 'video/mp4' : 'audio/mp4', codecs, width: w, height: h, SegmentBase: { Initialization: '0-999', indexRange: '1000-1999' }, codecid: 7 });
+  const playinfo = {
+    code: 0,
+    data: {
+      quality: 16,
+      accept_quality: [64, 16],
+      dash: {
+        duration: DURATION,
+        minBufferTime: 1.5,
+        video: [track(64, '12345-1-30064.m4s', 1280, 720, 1500000, 'avc1.64001F'), track(16, '12345-1-30016.m4s', 640, 360, 500000, 'avc1.64001E')],
+        audio: [track(30216, '12345-1-30216.m4s', 0, 0, 96000, 'mp4a.40.2')],
+        dolby: { type: 0, audio: null },
+        flac: null,
+      },
+    },
+  };
+  fs.writeFileSync(
+    d('bili/index.html'),
+    `<!DOCTYPE html><html><head><title>Bilibili-style dash</title></head><body style="font-family:sans-serif">
+<h1>Bilibili-style dash</h1><p>The page names every quality in window.__playinfo__; the player fetches only 360p and the audio, in Range pieces.</p>
+<script>window.__playinfo__=${JSON.stringify(playinfo)}</script><script>
+(async () => {
+  const files = [['12345-1-30016.m4s', ${size('bili/12345-1-30016.m4s')}], ['12345-1-30216.m4s', ${size('bili/12345-1-30216.m4s')}]];
+  for (const [f, size] of files)
+    for (let at = 0; at < size; at += 100000) await (await fetch(f, { headers: { Range: 'bytes=' + at + '-' + (Math.min(size, at + 100000) - 1) } })).arrayBuffer();
+  document.title += ' (played)';
+})();
+</script></body></html>`
+  );
+}
+
 // The CloudFront-style query the signed/ stand-in needs on every request.
 export const SIGNED_QUERY = 'Policy=eyJTdGF0ZW1lbnQiOltdfQ__&Signature=test-signature~ok&Key-Pair-Id=KTEST';
 
@@ -514,7 +597,7 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = f
     function send(file) {
       const size = fs.statSync(file).size;
       // Bilibili serves its .m4s files (audio too) as video/mp4.
-      const type = typeOverride || (file.includes(`${path.sep}pieces${path.sep}`) && file.endsWith('.m4s') ? 'video/mp4' : TYPES[path.extname(file)] || 'application/octet-stream');
+      const type = typeOverride || (/[\\/](pieces|embedded)[\\/]/.test(file) && file.endsWith('.m4s') ? 'video/mp4' : TYPES[path.extname(file)] || 'application/octet-stream');
       const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
       const stream = (opts) => {
         const chunk = 16 * 1024;

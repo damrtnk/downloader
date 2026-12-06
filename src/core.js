@@ -13,6 +13,8 @@ import { parseVimeo, looksVimeoManifest, hasDrmBoxes } from './vimeo.js';
 import { downloadTracks, hlsParts } from './segments.js';
 import { probeMp4, groupFiles, fileKey, wholeUrl, hasRangeQuery } from './pieces.js';
 import { isAdUrl } from './ads.js';
+import { findEmbedded } from './embedded.js';
+import { watchBodies } from './bodies.js';
 
 // Our own requests carry the page's Referer in this header; it is swapped for a
 // real Referer just before sending (Chromium refuses a cross-site Referer set
@@ -143,6 +145,16 @@ async function readUpTo(res, start, end) {
   return Buffer.concat(chunks).subarray(start, end + 1);
 }
 
+// The paths of a manifest's one-file tracks (SegmentBase: the whole file is the track).
+function filePaths(mpd) {
+  const out = new Set();
+  for (const r of [...mpd.video, ...mpd.audio]) {
+    const p = r.parts?.[0];
+    if (p?.whole && p.uri) out.add(new URL(p.uri).pathname);
+  }
+  return out;
+}
+
 // One entry from files that play together. Each file with video is a quality
 // (best first); a video-only file gets the best audio-only file next to it.
 function piecesEntry(files) {
@@ -203,6 +215,12 @@ export class Core extends EventEmitter {
     const page = { wc, seen: new Set(), childUrls: new Set(), generation: 0, parts: 0, pending: 0, pieces: new Map(), probing: 0, media: [], order: '' };
     this.pages.set(wc.id, page);
     if (!this.active) this.active = page;
+    // Streams named only in the page's own data (its HTML or JSON).
+    if (wc.debugger)
+      watchBodies(wc, {
+        generation: () => page.generation,
+        body: (b) => this.inspectBody(page, b),
+      });
     return page;
   }
 
@@ -383,7 +401,8 @@ export class Core extends EventEmitter {
   updatePieces(page) {
     const old = this.pageVideos(page).filter((v) => v.kind === 'pieces');
     const kept = new Set();
-    for (const files of groupFiles([...page.pieces.values()].filter((f) => f.info))) {
+    const claimed = this.claimedPaths(page);
+    for (const files of groupFiles([...page.pieces.values()].filter((f) => f.info && !claimed.has(new URL(f.url).pathname)))) {
       const entry = piecesEntry(files);
       const prev = old.find((v) => !kept.has(v) && v.files.some((f) => files.includes(f)));
       if (prev) {
@@ -493,6 +512,10 @@ export class Core extends EventEmitter {
     }
     if (!mpd || (!mpd.video.length && !mpd.audio.length)) return;
     if (check) await check(mpd);
+    this.addSegmented(page, { gen, kind, url, mpd, ctx });
+  }
+
+  addSegmented(page, { gen, kind, url, mpd, ctx, ...extra }) {
     const tracksOf = (videoRep) => [videoRep, mpd.audio[0]].filter(Boolean);
     const qualities = dedupe(
       (mpd.video.length ? mpd.video : mpd.audio).map((r) => ({
@@ -502,7 +525,7 @@ export class Core extends EventEmitter {
         reps: mpd.video.length ? tracksOf(r) : [r],
       }))
     );
-    this.addVideo(page, {
+    return this.addVideo(page, {
       gen,
       kind,
       url,
@@ -512,8 +535,59 @@ export class Core extends EventEmitter {
       protection: mpd.protection,
       canDownload: !mpd.live,
       reason: mpd.live ? 'Live DASH streams are not supported yet.' : null,
+      paths: filePaths(mpd),
+      ...extra,
       ...ctx,
     });
+  }
+
+  // The text of a page's HTML or JSON that holds a stream manifest (bodies.js):
+  // an MPD inside the page's data (Facebook, Instagram, Threads), or
+  // Bilibili's `dash` object. Each is listed like a DASH stream, as one entry
+  // with every quality and the audio; it replaces the entry of the files the
+  // player fetched in pieces for the same video.
+  inspectBody(page, { url, text, gen }) {
+    if (gen !== page.generation || this.pages.get(page.wc.id) !== page || isAdUrl(url)) return;
+    let found = [];
+    try {
+      found = findEmbedded(text, url);
+    } catch (e) {
+      console.error('[embedded]', e.message);
+    }
+    const ctx = { referer: page.wc.getURL() || url, userAgent: this.ses.getUserAgent() };
+    for (const mpd of found) this.reading(page, () => this.addEmbedded(page, url, mpd, ctx));
+  }
+
+  async addEmbedded(page, url, mpd, ctx) {
+    const gen = page.generation;
+    const paths = filePaths(mpd);
+    // Already listed (the same data found twice, or the same files as a manifest of their own).
+    const listed = () => paths.size && this.pageVideos(page).some((v) => v.paths && [...paths].every((p) => v.paths.has(p)));
+    if (listed()) return;
+    // A protected stream may say so only in its files: their first bytes.
+    const best = mpd.video[0] || mpd.audio[0];
+    const first = best?.parts[0];
+    if (mpd.protection !== 'drm' && first?.whole) {
+      try {
+        if (hasDrmBoxes(await this.fetchBytes(first.uri, [0, 4095], ctx.referer))) mpd.protection = 'drm';
+      } catch (e) {
+        console.error('[embedded] first bytes not read', e.message);
+      }
+    }
+    if (gen !== page.generation || listed()) return;
+    const v = this.addSegmented(page, { gen, kind: 'dash', url, mpd, ctx, source: mpd.format === 'bilibili' ? 'bilibili' : 'page data' });
+    if (!v) return;
+    // The files the player fetched in pieces are this video: their entry goes.
+    for (const old of this.pageVideos(page)) if (old.kind === 'pieces' && old.files.some((f) => paths.has(new URL(f.url).pathname))) this.videos.delete(old.id);
+    this.emit('change');
+  }
+
+  // The paths of the files the page's manifests name, which the player may
+  // also fetch in pieces.
+  claimedPaths(page) {
+    const out = new Set();
+    for (const v of this.pageVideos(page)) for (const p of v.paths || []) out.add(p);
+    return out;
   }
 
   handleHls(page, url, ctx) {

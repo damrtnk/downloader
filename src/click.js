@@ -10,28 +10,11 @@
 // the click to that frame's own CDP session, in that frame's coordinates.
 // Same path in both modes, so the hidden window acts like a shown one.
 
-const state = new WeakMap(); // webContents -> { sessions: Map<targetId, sessionId>, urls: Map<sessionId, url> }
+import { cdp } from './cdp.js';
 
 async function attach(wc) {
-  let s = state.get(wc);
-  if (s && wc.debugger.isAttached()) return s;
-  s = { sessions: new Map(), urls: new Map() };
-  state.set(wc, s);
-  if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
-  const autoAttach = (sessionId) =>
-    wc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId).catch(() => {});
-  wc.debugger.on('message', (_e, method, params) => {
-    if (method === 'Target.attachedToTarget' && params.targetInfo.type === 'iframe') {
-      s.sessions.set(params.targetInfo.targetId, params.sessionId);
-      s.urls.set(params.sessionId, params.targetInfo.url);
-      autoAttach(params.sessionId); // iframes inside that iframe
-    } else if (method === 'Target.detachedFromTarget') {
-      for (const [id, sid] of s.sessions) if (sid === params.sessionId) s.sessions.delete(id);
-      s.urls.delete(params.sessionId);
-    }
-  });
-  wc.debugger.on('detach', () => state.delete(wc));
-  await autoAttach(undefined);
+  const s = cdp(wc);
+  await s.ready;
   return s;
 }
 
