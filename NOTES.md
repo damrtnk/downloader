@@ -160,6 +160,15 @@ Sources: electron.build (multi-platform-build, code-signing-mac, appimage), gith
 - Window test without the internet: a raw DevTools session on the page view (`pageSession()` in `test/gui.test.mjs`; Playwright doesn't list the view's profile) runs `Fetch.enable` for `https://duckduckgo.com/*` and `https://example.org/*` and answers those requests with stand-in pages. The session and the interception survive the cross-site navigations in the same view. Wait for the new document before reading it: `/json/list` already shows the new URL while the old page is still there, so a read right after can hit the old document (one flaky run; `waitFor()` fixed it).
 - Real DuckDuckGo in the Electron view: no consent wall, results render (10 for `nasa launch video`), result links are `a[data-testid="result-title-a"]` and open in the same view. The first result was YouTube, which shows its own cookie wall in the view (in Czechia); the panel finds nothing until the video plays. `test/search-real.mjs` is the one check that needs the internet.
 
+### 2026-12-06 — Task 2.8 (back, forward, reload and bookmarks)
+
+- History comes from `webContents.navigationHistory` (`canGoBack()`, `goBack()`; Electron 45 deprecates `webContents.canGoBack()`). The state pushed to the UI carries `can_go_back`, `can_go_forward`, `can_reload`, `bookmarks` and `bookmarked`; `did-stop-loading` also pushes, so the buttons follow every load.
+- Bookmarks: `src/bookmarks.js`, one JSON list in `<userData>/bookmarks.json`, written to `bookmarks.json.<pid>.tmp` and renamed over the old file. The star never sends a URL: main saves the page that is open (http/https only). The bar's click sends a URL, and main opens it only if it is in the saved list and http/https. The agent (`--mcp`) has no bookmarks (null in its state: no star, no bar), so its profile `downloader-agent` never gets the file and the MCP screenshots are unchanged.
+- The bookmarks bar (28 px) shows only when something is saved; main moves the page view down by the same amount (`top()` in `layout()`), and the UI moves the panel with `body.marks-on`. The test checks it from both sides: the page's `innerHeight` against the window's.
+- Shortcuts: keys sent over DevTools (Playwright's `keyboard.press`, `Input.dispatchKeyEvent`) never reach Electron's `before-input-event`: Chromium marks them `skip_in_browser`. So the window's own bar handles Alt+Left, Alt+Right, F5 and Ctrl+R in `ui.js` (tested), and `before-input-event` on the page view handles them with the focus in the page (real key presses only; not testable here without xdotool or ydotool, which aren't installed, and Wayland). A quick try to drive `sendInputEvent` through the main process's Node inspector (`--inspect`) found no inspector port; dropped.
+- A CSS `display` on a button beats the `hidden` attribute; `[hidden] { display: none !important; }` fixes it.
+- Rebuilding while the user runs `dist/downloader-linux-x64.AppImage`: move the old file out of `dist/` first (the running app keeps its open file), so the build never writes over a file in use.
+
 ## Ideas
 
 - Plain AES-128 encrypted HLS (no DRM): decide whether it is legal to support.
