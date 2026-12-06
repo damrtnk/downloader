@@ -293,6 +293,43 @@ export async function run() {
     check('screenshots saved: .proof/2.11/window-vimeo.png, window-vimeo-saved.png, window-vimeo-drm.png, window-unsupported.png', () =>
       assert.ok(['window-vimeo', 'window-vimeo-saved', 'window-vimeo-drm', 'window-unsupported'].every((f) => fs.existsSync(path.join(shots211, `${f}.png`))))
     );
+
+    // 2.12: media files a player fetches by script, in pieces, with no manifest.
+    const shots212 = path.join(proof, '2.12');
+    fs.mkdirSync(shots212, { recursive: true });
+    for (const [label, sub, count, pick, quality, expectHeight, expectOptions] of [
+      ['(a) one MP4 in Range pieces (and a 3 s clip apart)', 'one', 2, '360p · 6 s', null, 360, null],
+      ['(b) video and audio apart, range in the query', 'fb', 1, '720p · 6 s', '360p', 360, '720p,360p'],
+      ['(c) a video and an audio .m4s in Range pieces', 'bili', 1, '360p · 6 s', null, 360, null],
+    ]) {
+      const pageUrl = `${site.url}pieces/${sub}/`;
+      await type(pageUrl);
+      await page.waitForFunction((n) => document.querySelectorAll('#list .item').length === n, count, { timeout: 15000 });
+      await page.waitForTimeout(1000); // the player keeps fetching pieces: no extra entry may show up
+      const texts = await page.$$eval('#list > *', (els) => els.map((e) => e.innerText.replace(/\s+/g, ' ')));
+      const item = page.locator('.item', { hasText: pick });
+      const options = expectOptions ? await item.locator('select option').allInnerTexts() : [];
+      check(`${label}: the window lists ${count === 1 ? 'one entry' : 'one entry per file'}: "${texts.join(' | ')}"`, () =>
+        assert.ok(
+          texts.length === count &&
+            texts.every((t) => /File \(via the player\)/.test(t)) &&
+            (!expectOptions || options.join() === expectOptions)
+        )
+      );
+      await windowShot(app, pageUrl, path.join(shots212, `window-${sub}.png`));
+      if (quality) await item.locator('select').selectOption(quality);
+      await item.locator('button').click();
+      await item.locator('.dl.ok').waitFor({ timeout: 60000 });
+      const saved = (await item.locator('.dl.ok').innerText()).replace(/^Saved:\s*/, '');
+      const p = probe(saved);
+      check(`${label}: Download${quality ? ` at ${quality}` : ''} saves ${path.basename(saved)}, ${p.duration.toFixed(1)} s, ${p.video?.width}x${p.video?.height}, audio: ${p.audio}`, () =>
+        assert.ok(p.video?.height === expectHeight && p.audio && Math.abs(p.duration - 6) < 0.5)
+      );
+      await windowShot(app, pageUrl, path.join(shots212, `window-${sub}-saved.png`));
+    }
+    check('screenshots saved: .proof/2.12/window-one.png, window-one-saved.png, window-fb.png, window-fb-saved.png, window-bili.png, window-bili-saved.png', () =>
+      assert.ok(['one', 'fb', 'bili'].every((s) => ['', '-saved'].every((x) => fs.existsSync(path.join(shots212, `window-${s}${x}.png`)))))
+    );
   } finally {
     await app.browser.close().catch(() => {});
     await new Promise((r) => {
