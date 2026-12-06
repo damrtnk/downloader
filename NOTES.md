@@ -236,6 +236,26 @@ Desk research the same day (yt-dlp extractors): Facebook/Instagram/Threads embed
 
 YouTube, researched 2026-12-06, not built: OLG Hamburg (21 Nov 2024, 5 U 54/23) upheld that YouTube's "rolling cipher" is an effective technical protection measure (§ 95a UrhG) in the youtube-dl / Uberspace case. Video DownloadHelper's Chrome build does no YouTube (Chrome Web Store rules); its Firefox and Edge builds do, method undocumented. Since about April 2025 YouTube's web player streams through SABR (POST, UMP-framed responses) and needs a GVS PO token, so only the real player can fetch the stream.
 
+### 2026-12-06 — Task 2.12 (files a player fetches in pieces, no manifest)
+
+- What the four real pages do (probe with `DOWNLOADER_DEBUG=2`, which now prints whole URLs, the request's `Range` and the `Content-Range`):
+  - Facebook (CNN video): `xhr video/mp4`, status 200, the range in the query (`bytestart`/`byteend`). Per piece `_nc_enc` and `oh` change too; the path stays. The URL without `bytestart`/`byteend` answers a `Range` header with 206 and the total in `Content-Range` (checked with curl), so the app fetches the whole file its usual way (8 MB ranges). Files: VP9 360p and 1080p video-only, one AAC audio-only. The player starts at 360p and moves to 1080p only some runs, so the list has 360p or 1080p/360p. The query's `efg` (base64 JSON) names the encoding and the length; not read (per-site).
+  - Instagram reel: the same CDN style. Six video-only files (`dash_high_1`…`6`); the player fetches only each file's index (bytes 845–900) and then pieces of one. It never fetches an audio file: not while muted, and not after "Decline optional cookies" and a click on the video in a shown window (`--show`). So it downloads without sound (5 s, 472x840). The audio is likely only in the page's JSON (yt-dlp reads a DASH MPD from it); reading page JSON is not built.
+  - TikTok: no pieces: whole progressive MP4s by `fetch`, status 200, no `Range`, from `v16/v19-webapp-prime.tiktok.com`: the page's video and prefetched recommendations, six files of different lengths, each listed as its own entry. `real.mjs` picks the longest, which may be a recommendation; showing the main one first is 2.13 (with the login-dialog promo clip). Some `tiktokcdn-eu.com` responses come as `text/plain` and are ignored.
+  - Bilibili: two `.m4s` files, both `video/mp4` (the audio too), `Range` header, 206 with `Content-Range`. Logged out it plays 360p (`-30016`) and 64 kbps audio (`-30216`), so only 360p is listed; the other qualities are only in the page's JSON `dash` object (sweep notes): not built.
+- How it works (`src/pieces.js`, `notePiece`/`probePiece`/`updatePieces` in `core.js`): every `xhr` response of type `video/*` or `audio/*` (not MPEG-TS) is a piece of a file; a file is its origin plus path (the query changes per piece). Its address is the latest piece's URL without the range parameters (`bytestart`/`byteend`, `start`/`end`, `byte_start`/`byte_end`, or `range`/`bytes` = `a-b`). Each file is read once through the session: the first 64 KB, then a jump from box to box until the `moov` and some media (`mdat`/`moof`) are found (a `moov` at the end costs 3 requests). From the `moov`: video or audio (`hdlr`), height (`tkhd`), length (`sidx`, else `mvhd`/`mehd`/`mdhd`); DRM boxes refuse it. An init segment alone, a fragment alone, WebM or TS is not a file, so those parts still give the "not supported yet" line.
+- Grouping: files whose lengths match (within 1 s or 2 %) play together. Each file with video is a quality (by height, then bitrate = size / length); a video-only one gets the audio-only file with the highest bitrate. Different lengths stay separate entries (TikTok's recommendations, the 3 s clip in stand-in (a)). An entry keeps its id while files join it. Kind `pieces`, shown as "File (via the player)". Download: each file whole, through the session, then ffmpeg joins them (VP9 + AAC into MP4 works).
+- Limits: not on a page with an HLS/DASH/Vimeo stream, nor while a manifest is being read (so a DASH single-file player's byte ranges don't become a second entry); at most 24 files per page; a read gives up after 20 s. The "not supported yet" line waits while files are being read and goes when a `pieces` entry appears. Labels use the height, as elsewhere, so portrait videos read 1280p/840p.
+- Trap: the fixture server answered an open-ended `Range` past the end with a `Content-Length` larger than the body, and the read hung forever (the unknown-format page lost its line). Fixed in the server (end clamped); the 20 s limit is the guard in the app.
+- Real pages, 2026-12-06, `node test/real.mjs <the four pages>` (lowest quality):
+
+| site | found | downloaded | quality | length | note |
+|---|---|---|---|---|---|
+| Facebook (CNN video) | yes (pieces) | yes | 360x360 | 44 s | pieces, 1.4 MB |
+| Instagram reel | yes (pieces) | yes | 472x840 | 5 s | pieces, 0.1 MB, no audio (the player never fetches one, see above) |
+| TikTok | yes (file, pieces) | yes | 720x1280 | 63 s | pieces, 9.9 MB (the longest of six; maybe a recommendation, 2.13) |
+| Bilibili | yes (pieces) | yes | 640x360 | 314 s | pieces, 6.7 MB |
+
 ## Ideas
 
 - Plain AES-128 encrypted HLS (no DRM): decide whether it is legal to support.
