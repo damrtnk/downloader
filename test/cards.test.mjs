@@ -1,6 +1,9 @@
-// 2.21: the video cards. The rules for file names and folders (no app); then
-// the window: each card shows a thumbnail (a playing video, a poster, a video
-// in an iframe), the length, the site's icon and the file name (made safe);
+// 2.21: the video cards. The rules for file names and folders (no app; a
+// default name drops the links in a page title); frames taken from a video's
+// own bytes, never from YouTube (no app); then the window: each card shows a
+// thumbnail (a playing video, a poster, a video in an iframe; streams the page
+// never shows get a frame of their own, DRM keeps the placeholder), the
+// length, the site's icon and the file name (made safe);
 // the pencil renames before downloading and the saved file takes the name; a
 // picked quality shows in the name and in the file; the bottom bar opens the
 // download folder and clears the list; light and dark screenshots. Then the
@@ -18,7 +21,10 @@ import { build, serve, POSTER_RGB } from './fixtures.mjs';
 import { connect, probe } from './mcp.test.mjs';
 import { launch, windowShot } from './gui.test.mjs';
 import { quit } from './nav.test.mjs';
-import { safeName, userName, resolveFolder } from '../src/names.js';
+import { safeName, userName, resolveFolder, withoutLinks } from '../src/names.js';
+import { frameThumb } from '../src/frames.js';
+import { execFileSync } from 'node:child_process';
+import ffmpegPath from 'ffmpeg-static';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shots = path.join(root, '.proof', '2.21');
@@ -51,6 +57,23 @@ export async function run() {
   check(`names any file system takes: ${cases.map(([n], i) => `${JSON.stringify(n)} → ${JSON.stringify(got[i])}`).join(', ')}`, () =>
     assert.deepEqual(got, cases.map((c) => c[1]))
   );
+  // Default names: the links in a page title go, and what they leave behind.
+  const titles = [
+    ["She survived the holocaust — and years later, she's voting for Hillary Clinton http://cnn.it/2dVb4Lm | By CNN | Facebook", "She survived the holocaust — and years later, she's voting for Hillary Clinton By CNN Facebook"],
+    ['Launch day https://example.com/watch?v=1&t=2 final cut', 'Launch day final cut'],
+    ['Demo (see https://example.com/a) — part 2', 'Demo (see) — part 2'],
+    ['Watch: www.example.com/demo - Trailer', 'Watch - Trailer'],
+    ['Short link cnn.it/2dVb4Lm here', 'Short link here'],
+    ['Cut off at the end http', 'Cut off at the end'],
+    ['Cut off at the end - https:', 'Cut off at the end'],
+    ['Title | https://x.example | Site', 'Title Site'],
+    ['Version 1.2 at example.com today', 'Version 1.2 at example.com today'],
+    ['https://example.com/only-a-link', ''],
+  ];
+  const cleaned = titles.map(([t]) => safeName(withoutLinks(t), ''));
+  check(`default names drop the links in a page title: ${titles.map(([t], i) => `${JSON.stringify(t)} → ${JSON.stringify(cleaned[i])}`).join(', ')}`, () =>
+    assert.deepEqual(cleaned, titles.map((c) => c[1]))
+  );
   const long = safeName('動画'.repeat(200));
   const emoji = safeName('🐎'.repeat(100));
   check(`a long name is cut to 200 bytes, never inside a character (${Buffer.byteLength(long)} bytes of CJK, ${Buffer.byteLength(emoji)} bytes of emoji, ${[...emoji].length} whole horses)`, () =>
@@ -69,6 +92,40 @@ export async function run() {
   check(`folders: "clips/new" inside the download folder, an absolute one as given, "~/" at home; "../outside" refused ("${escape}")`, () =>
     assert.ok(folders[0] === path.join(base, 'clips/new') && folders[1] === path.resolve('/abs/x') && folders[2] === path.join(os.homedir(), 'Videos') && /leaves the download folder/.test(escape || ''))
   );
+
+  // --- Frames from the video itself (frames.js), no app ---
+  // An MP4 with its header at the end (no faststart), bigger than the 2 MB read.
+  const ftmp = fs.mkdtempSync(path.join(os.tmpdir(), 'downloader-frames-'));
+  const tail = path.join(ftmp, 'tail.mp4');
+  execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25:duration=8', '-c:v', 'libx264', '-b:v', '6M', tail]);
+  const asked = [];
+  const fileNet = {
+    text: async (u) => (asked.push(u), fs.readFileSync(new URL(u), 'utf8')),
+    some: async (u, range, max) => {
+      asked.push(u);
+      const b = fs.readFileSync(new URL(u));
+      const at = range ? range[0] : 0;
+      const end = Math.min(range ? range[1] + 1 : b.length, at + max);
+      return { body: b.subarray(at, end), total: b.length };
+    },
+  };
+  const tailFrame = await frameThumb({ kind: 'file', url: `file://${tail}` }, fileNet);
+  const jpeg = Buffer.from(tailFrame.split(',')[1], 'base64');
+  const jpegWidth = jpeg.readUInt16BE(jpeg.indexOf(Buffer.from([0xff, 0xc0])) + 7);
+  check(`a frame from a file whose header sits at its end (${(fs.statSync(tail).size / 1048576).toFixed(1)} MB, only its start and its header read): a ${jpegWidth} px JPEG of ${(jpeg.length / 1024).toFixed(1)} KB`, () =>
+    assert.ok(tailFrame.startsWith('data:image/jpeg;base64,') && jpegWidth === 256 && jpeg.length > 1000)
+  );
+  asked.length = 0;
+  const gv = 'https://rr1---sn-x.googlevideo.com/videoplayback?itag=18';
+  const refused = await Promise.all(
+    [{ kind: 'youtube', url: 'https://www.youtube.com/watch?v=x' }, { kind: 'file', url: gv }, { kind: 'hls', url: gv, qualities: [{ streamUrl: gv, height: 360 }] }, { kind: 'dash', url: 'https://a.example/m.mpd', qualities: [{ height: 360, reps: [{ parts: [{ uri: gv, range: null }] }] }] }].map((v) =>
+      frameThumb(v, fileNet).then(() => 'made', (e) => e.message)
+    )
+  );
+  check(`never a frame from YouTube or googlevideo.com: ${refused.map((r) => `"${r}"`).join(', ')}; ${asked.length} requests`, () =>
+    assert.ok(refused.every((r) => /never/.test(r)) && asked.length === 0)
+  );
+  fs.rmSync(ftmp, { recursive: true, force: true });
 
   // --- The window ---
   const fixtures = path.join(root, 'test/.fixtures');
@@ -218,6 +275,41 @@ export async function run() {
     await ui.press('#url', 'Enter');
     await ui.waitForFunction(() => document.querySelectorAll('.item').length === 8, null, { timeout: 15000 });
     await ui.click('#more summary');
+    // The streams the page fetches but never shows: a frame of their own
+    // (frames.js, from the first segment), not the placeholder; the two with
+    // DRM keep it.
+    const indexCards = () =>
+      ui.evaluate(() =>
+        [...document.querySelectorAll('.item')].map((e) => {
+          const img = e.querySelector('img.shot');
+          let colors = 0;
+          if (img?.naturalWidth) {
+            const c = document.createElement('canvas');
+            c.width = img.naturalWidth;
+            c.height = img.naturalHeight;
+            const g = c.getContext('2d');
+            g.drawImage(img, 0, 0);
+            const d = g.getImageData(0, 0, c.width, c.height).data;
+            const set = new Set();
+            for (let i = 0; i < d.length; i += 4 * 97) set.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
+            colors = set.size;
+          }
+          return { meta: e.querySelector('.meta')?.innerText || '', drm: /DRM/.test(e.innerText), colors, width: img?.naturalWidth || 0, ph: !!e.querySelector('.ph') };
+        })
+      );
+    const t0 = Date.now();
+    let ic = [];
+    for (let i = 0; i < 100; i++) {
+      ic = await indexCards();
+      if (ic.filter((c) => !c.drm).every((c) => c.colors)) break;
+      await sleep(200);
+    }
+    const tookFrames = ((Date.now() - t0) / 1000).toFixed(1);
+    const plain = ic.filter((c) => !c.drm);
+    const drm = ic.filter((c) => c.drm);
+    check(`streams the page never shows get a frame of their own: ${plain.length} cards with a picture (${plain.map((c) => `${c.colors} colors`).join(', ')}; within ${tookFrames} s), the ${drm.length} with DRM keep the placeholder`, () =>
+      assert.ok(plain.length === 6 && plain.every((c) => c.colors > 10 && c.width <= 256 && !c.ph) && drm.length === 2 && drm.every((c) => c.ph && !c.width), JSON.stringify(ic))
+    );
     const hls = ui.locator('.item', { hasText: 'Stream (HLS) · 2 qualities' });
     const before = await hls.locator('.name').innerText();
     await hls.locator('select').selectOption('360p');

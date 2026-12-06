@@ -25,6 +25,25 @@ export function safeName(name, fallback = 'video') {
   return s || fallback;
 }
 
+// A page title for a default file name: the links in it go ("... Clinton
+// http://cnn.it/2dVb4Lm | By CNN" -> "... Clinton | By CNN"), also without
+// "http" ("cnn.it/2dVb4Lm", "www.cnn.com"), with what a cut-off link leaves
+// at the end ("http", "https:", "www."), brackets left empty and separators
+// left dangling at either end.
+export function withoutLinks(title) {
+  return String(title ?? '')
+    .replace(/\b(?:https?|ftp):\/\/[^\s<>"'()[\]{}]*/gi, ' ')
+    .replace(/\bwww\.[^\s<>"'()[\]{}]*/gi, ' ')
+    .replace(/(^|\s)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\/[^\s<>"'()[\]{}]*/gi, ' ')
+    .replace(/(?:\s|^)(?:https?|ftp|www)[:./]*(?=\s*$)/i, ' ')
+    .replace(/\(\s*\)|\[\s*\]|\{\s*\}|<\s*>/g, ' ')
+    .replace(/([([{])\s+/g, '$1')
+    .replace(/\s+([)\]}])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s\-–—|:·•,;/]+|[\s\-–—|:·•,;/]+$/g, '')
+    .replace(/\s+([|·•])\s+(?:[|·•]\s+)+/g, ' $1 ');
+}
+
 const trimEnds = (s) => s.replace(/^[.\s]+/, '').replace(/[.\s]+$/, '');
 
 // At most MAX_CHARS characters and MAX_BYTES bytes of UTF-8, never splitting a character.

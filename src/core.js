@@ -17,7 +17,8 @@ import { findEmbedded } from './embedded.js';
 import { watchBodies } from './bodies.js';
 import { youtubeId, isGoogleVideo, watchAnswers, playerInfo, qualitiesOf, labelOfQuality, captureYoutube } from './youtube.js';
 import { pickDefault } from './settings.js';
-import { safeName, userName, resolveFolder } from './names.js';
+import { safeName, userName, resolveFolder, withoutLinks } from './names.js';
+import { frameThumb } from './frames.js';
 
 // Our own requests carry the page's Referer in this header; it is swapped for a
 // real Referer just before sending (Chromium refuses a cross-site Referer set
@@ -102,7 +103,14 @@ function cleanMedia(m) {
 // enough on screen and not covered. Tried every second while its tab is in
 // front, so a video scrolled into view later still gets one.
 const THUMB_WIDTH = 256;
-const showsPicture = (m) => !m.covered && m.w >= 64 && m.h >= 36 && ((m.ready >= 2 && (m.time >= 1.5 || m.paused)) || (m.paused && m.poster));
+const fitsOnScreen = (m) => !m.covered && m.w >= 64 && m.h >= 36;
+const showsPicture = (m) => fitsOnScreen(m) && ((m.ready >= 2 && (m.time >= 1.5 || m.paused)) || (m.paused && m.poster));
+// A video the page doesn't show gets a frame of its own (frames.js): once it
+// has been listed this long without a picture from the page, at most this
+// many at once, each within the time limit.
+const FRAME_AFTER = 4000;
+const FRAMES_AT_ONCE = 2;
+const FRAME_TIMEOUT = 30000;
 
 // Lengths that match: within 1 s or 2 %.
 const sameLength = (a, b) => !!a && !!b && Math.abs(a - b) <= Math.max(1, 0.02 * b);
@@ -221,6 +229,7 @@ export class Core extends EventEmitter {
   constructor({ session, webContents, settings, openHidden = null, thumbnails = false }) {
     super();
     this.thumbs = thumbnails;
+    this.framing = 0; // frames being taken from videos (frames.js)
     this.ses = session;
     this.settings = settings;
     this.openHidden = openHidden;
@@ -530,6 +539,19 @@ export class Core extends EventEmitter {
       } catch {}
     }
     return null;
+  }
+
+  // Part of a file, for a thumbnail: at most max bytes, also from a server
+  // that ignores the Range header. total: the file's size, when told.
+  async fetchSome(url, range, referer, max) {
+    const res = await this.request(url, { referer, range });
+    const cr = res.headers.get('content-range');
+    let total = cr && /\/(\d+)$/.test(cr) ? Number(cr.match(/\/(\d+)$/)[1]) : null;
+    if (range && res.status !== 206) {
+      total ??= Number(res.headers.get('content-length')) || null;
+      return { body: await readUpTo(res, range[0], Math.min(range[1], range[0] + max - 1)), total };
+    }
+    return { body: await readUpTo(res, 0, max - 1), total };
   }
 
   async fetchText(url, referer) {
@@ -942,7 +964,11 @@ export class Core extends EventEmitter {
       for (const v of this.listVideos(page.wc)) {
         if (v.thumb || v.kind === 'unsupported') continue;
         const m = v.element;
-        if (!m || !showsPicture(m)) continue;
+        // The element's poster while it has drawn no frame yet (Facebook's
+        // blurred one, a spinner on it): only when no frame of the video's own
+        // can be had (YouTube, DRM, a failed try).
+        const posterOnly = m && m.poster && m.ready < 2 && fitsOnScreen(m) && (v.frame === 'failed' || !this.wantsFrame(v));
+        if (!m || !(showsPicture(m) || posterOnly)) continue;
         const rect = { x: Math.round(m.x), y: Math.round(m.y), width: Math.round(m.w), height: Math.round(m.h) };
         const img = await Promise.race([page.wc.capturePage(rect).catch(() => null), sleep(SCAN_TIMEOUT).then(() => null)]);
         if (!img || img.isEmpty() || page.generation !== gen || this.videos.get(v.id) !== v) continue;
@@ -956,6 +982,40 @@ export class Core extends EventEmitter {
       page.thumbing = false;
     }
     if (changed) this.emit('change');
+    // The rest: a frame from the video itself, in the background.
+    for (const v of this.listVideos(page.wc)) {
+      if (this.framing >= FRAMES_AT_ONCE) break;
+      if (!v.thumb && !v.frame && this.wantsFrame(v) && Date.now() - Date.parse(v.foundAt) >= FRAME_AFTER) this.grabFrame(page, v);
+    }
+  }
+
+  // Whether a frame may be taken from the video's own bytes: a video that
+  // downloads (no DRM, no encryption), never YouTube's (the app sends no
+  // request of its own to googlevideo.com).
+  wantsFrame(v) {
+    return v.canDownload && v.protection === 'none' && !['youtube', 'unsupported'].includes(v.kind) && !isGoogleVideo(v.url);
+  }
+
+  // Takes a frame from the start of the video (frames.js), fetched like a
+  // download: the page's cookies and Referer. Once per video; the panel
+  // never waits for it.
+  async grabFrame(page, v) {
+    const gen = page.generation;
+    v.frame = 'trying';
+    this.framing++;
+    const net = { text: (u) => this.fetchText(u, v.referer), some: (u, range, max) => this.fetchSome(u, range, v.referer, max) };
+    try {
+      const url = await Promise.race([frameThumb(v, net), sleep(FRAME_TIMEOUT).then(() => Promise.reject(new Error('timed out')))]);
+      if (page.generation !== gen || this.videos.get(v.id) !== v || v.thumb) return;
+      v.thumb = url;
+      v.frame = 'done';
+      this.emit('change');
+    } catch (e) {
+      v.frame = 'failed';
+      if (process.env.DOWNLOADER_DEBUG) console.error('[thumbs] no frame for', v.id, e.message);
+    } finally {
+      this.framing--;
+    }
   }
 
   // "Clear the list" in the window: the found videos of this page (they come
@@ -1031,14 +1091,15 @@ export class Core extends EventEmitter {
     });
   }
 
-  // The file name a video gets by default (no extension): the page's title,
-  // else the file's own name; made safe for every file system.
+  // The file name a video gets by default (no extension): the page's title
+  // without the links in it, else the file's own name; made safe for every
+  // file system.
   defaultName(v) {
     let fromUrl = '';
     try {
       fromUrl = decodeURIComponent(path.basename(new URL(v.url).pathname)).replace(/\.[a-z0-9]{2,4}$/i, '');
     } catch {}
-    return safeName(v.pageTitle || fromUrl);
+    return safeName(withoutLinks(v.pageTitle) || fromUrl);
   }
 
   // The saved file's extension: streams become MP4; plain files keep theirs.

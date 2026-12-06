@@ -116,6 +116,7 @@ export async function run() {
   try {
     const page = app.ui;
     await page.waitForSelector('#url');
+    const gvBefore = gvRequests().length;
     await page.fill('#url', yt.watchUrl);
     await page.press('#url', 'Enter');
     const item = page.locator('#list .item', { hasText: 'YouTube (via its player)' });
@@ -123,6 +124,16 @@ export async function run() {
     const meta = await item.locator('.meta').innerText();
     const picked = await item.locator('select').inputValue();
     check(`the panel shows "${meta}", the menu on ${picked}`, () => assert.ok(picked === '720p'));
+    // 2.21: the card's thumbnail is a picture of the page's player, never a
+    // frame the app fetches itself: past the time a frame would be taken
+    // (4 s), every request to googlevideo.com still came from the player.
+    await page.waitForTimeout(7000);
+    const ytCard = await page.evaluate(() => ({ shot: !!document.querySelector('#list .item img.shot')?.naturalWidth, ph: !!document.querySelector('#list .item .ph') }));
+    const gvWindow = gvRequests().slice(gvBefore);
+    const gvOther = gvWindow.filter((r) => r.method !== 'POST' || r.dest !== 'empty');
+    check(`the YouTube card's thumbnail (${ytCard.shot ? 'a picture of the player' : 'none yet'}) sends nothing to googlevideo.com: ${gvWindow.length} requests there in 7 s, all POSTs by the player (${gvOther.length} other)`, () =>
+      assert.ok(gvWindow.length >= 1 && !gvOther.length, JSON.stringify(gvOther))
+    );
     await windowShot(app, yt.watchUrl, path.join(proof, 'window-found.png'));
     await item.locator('button.download').click();
     await item.locator('.dl').first().waitFor({ timeout: 10000 });
