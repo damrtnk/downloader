@@ -102,7 +102,7 @@ function renderBar(s) {
 }
 
 function describe(v) {
-  const parts = [{ hls: 'Stream (HLS)', dash: 'Stream (DASH)', vimeo: 'Stream (Vimeo)', pieces: 'File (via the player)' }[v.kind] || 'File'];
+  const parts = [{ hls: 'Stream (HLS)', dash: 'Stream (DASH)', vimeo: 'Stream (Vimeo)', pieces: 'File (via the player)', youtube: 'YouTube (via its player)' }[v.kind] || 'File'];
   if (v.qualities && v.qualities.length > 1) parts.push(`${v.qualities.length} qualities`);
   if (v.quality) parts.push(v.quality);
   if (v.duration_s) parts.push(`${Math.round(v.duration_s)} s`);
@@ -137,7 +137,7 @@ function itemHtml(v, s) {
         <div class="meta">${esc(describe(v))}</div>
         ${v.can_download ? '' : `<div class="why">${esc(v.reason)}</div>`}
         <div class="row">
-          ${v.can_download && v.qualities && v.qualities.length > 1 ? `<select data-q="${esc(v.id)}">${v.qualities.map((q) => `<option>${esc(q)}</option>`).join('')}</select>` : ''}
+          ${v.can_download && v.qualities && v.qualities.length > 1 ? `<select data-q="${esc(v.id)}">${v.qualities.map((q) => `<option${q === v.quality ? ' selected' : ''}>${esc(q)}</option>`).join('')}</select>` : ''}
           <button data-id="${esc(v.id)}" ${v.can_download ? '' : 'disabled'}>Download</button>
         </div>
         ${dlHtml}

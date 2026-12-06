@@ -106,6 +106,8 @@ app.whenReady().then(async () => {
     webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
   win.removeMenu();
+  // Closing the window quits, also while a hidden page (YouTube) is still open.
+  win.on('closed', () => app.quit());
   // The app's own UI never leaves its local page (it has the app's controls).
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -113,7 +115,22 @@ app.whenReady().then(async () => {
 
   const ses = session.fromPartition('persist:browser');
   lockDown(ses);
-  const core = new Core({ session: ses, downloadDir: process.env.DOWNLOADER_DIR || app.getPath('downloads') });
+  // A hidden page on the same profile, for YouTube: its player plays the video
+  // there (sound off) while the app keeps what it receives (youtube.js). The
+  // person's own tab is left as it is.
+  const openHidden = async () => {
+    const w = new BrowserWindow({
+      width: 1280,
+      height: 800,
+      show: false,
+      webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, offscreen: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
+    });
+    w.webContents.setAudioMuted(true);
+    w.webContents.setFrameRate(10);
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    return { wc: w.webContents, close: () => !w.isDestroyed() && w.destroy() };
+  };
+  const core = new Core({ session: ses, downloadDir: process.env.DOWNLOADER_DIR || app.getPath('downloads'), openHidden });
 
   // The person's bookmarks, in the window's profile folder. The agent (--mcp)
   // has none: its window shows no star and no bookmarks bar.

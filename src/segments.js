@@ -78,7 +78,7 @@ async function fetchParts({ parts, out, net, onPart, signal }) {
   }
 }
 
-function remux(inputs, file) {
+export function remux(inputs, file) {
   const args = ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y'];
   for (const i of inputs) args.push('-i', i);
   if (inputs.length === 2) args.push('-map', '0:v?', '-map', '1:a:0');

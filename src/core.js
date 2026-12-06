@@ -10,11 +10,12 @@ import path from 'node:path';
 import { parseM3u8, audioFor } from './hls.js';
 import { parseMpd } from './dash.js';
 import { parseVimeo, looksVimeoManifest, hasDrmBoxes } from './vimeo.js';
-import { downloadTracks, hlsParts } from './segments.js';
+import { downloadTracks, hlsParts, remux } from './segments.js';
 import { probeMp4, groupFiles, fileKey, wholeUrl, hasRangeQuery } from './pieces.js';
 import { isAdUrl } from './ads.js';
 import { findEmbedded } from './embedded.js';
 import { watchBodies } from './bodies.js';
+import { youtubeId, isGoogleVideo, watchAnswers, playerInfo, qualitiesOf, labelOfQuality, captureYoutube } from './youtube.js';
 
 // Our own requests carry the page's Referer in this header; it is swapped for a
 // real Referer just before sending (Chromium refuses a cross-site Referer set
@@ -31,7 +32,7 @@ const UNSUPPORTED = "A video is playing, but its format isn't supported yet.";
 // Kinds read from a manifest; with "pieces" (files a player fetches by script,
 // see pieces.js), the kinds that explain a page's parts.
 const MANIFEST_KINDS = new Set(['hls', 'dash', 'vimeo']);
-const STREAM_KINDS = new Set([...MANIFEST_KINDS, 'pieces']);
+const STREAM_KINDS = new Set([...MANIFEST_KINDS, 'pieces', 'youtube']);
 // At most this many distinct script-fetched files are examined per page.
 const MAX_PIECE_FILES = 24;
 const PROBE_TIMEOUT = 20000;
@@ -184,10 +185,14 @@ function piecesEntry(files) {
 export class Core extends EventEmitter {
   // webContents: the first page (the agent's only one); the window adds a page
   // per tab with addPage().
-  constructor({ session, webContents, downloadDir }) {
+  // openHidden(): { wc, close } — a hidden page on the same browser profile,
+  // where YouTube's player plays a video while it is downloaded (youtube.js).
+  constructor({ session, webContents, downloadDir, openHidden = null }) {
     super();
     this.ses = session;
     this.downloadDir = downloadDir;
+    this.openHidden = openHidden;
+    this.hidden = new Set(); // webContents ids of those hidden pages: nothing they load is listed
     this.pages = new Map(); // webContents id -> { wc, seen, childUrls, generation }
     this.active = null; // the page in front: gets responses no page claims (workers, other windows)
     this.videos = new Map(); // id -> video (of every page; video.page tells which)
@@ -220,11 +225,24 @@ export class Core extends EventEmitter {
     const settled = () => (page.navigating = false);
     for (const ev of ['did-navigate', 'did-fail-load', 'did-stop-loading']) wc.on?.(ev, settled);
     // Streams named only in the page's own data (its HTML or JSON).
-    if (wc.debugger)
+    if (wc.debugger) {
       watchBodies(wc, {
         generation: (isDocument) => (page.navigating && !isDocument ? null : page.generation),
         body: (b) => this.inspectBody(page, b),
       });
+      // YouTube: what its player receives tells that it plays this page's video.
+      watchAnswers(wc, {
+        want: () => this.youtubeWanted(page),
+        onAnswer: (answer) => this.youtubeAnswer(page, answer),
+        onRequest: () => this.refreshYoutube(page),
+      });
+    }
+    // YouTube moves to another video without loading a new page: a new list then.
+    wc.on?.('did-navigate-in-page', (_e, url, isMainFrame) => {
+      if (!isMainFrame || !page.ytId || youtubeId(url) === page.ytId) return;
+      this.reset(wc);
+      page.navigating = false;
+    });
     return page;
   }
 
@@ -269,6 +287,7 @@ export class Core extends EventEmitter {
       const req = this.reqHeaders.get(d.id) || {};
       this.reqHeaders.delete(d.id);
       if (this.ownRequests.delete(d.id)) return;
+      if (this.hidden.has(d.webContentsId)) return; // the hidden page YouTube's player plays in
       try {
         // A response belongs to the tab whose page made it.
         const page = (d.webContentsId != null && this.pages.get(d.webContentsId)) || this.active;
@@ -289,10 +308,15 @@ export class Core extends EventEmitter {
     const ct = (h['content-type'] || '').toLowerCase();
     // Ads are never listed: a response from an ad-serving host.
     const ad = isAdUrl(d.url);
+    // googlevideo.com: YouTube's video servers, also used by Google's ad players
+    // (IMA pre-rolls). Never listed or fetched from here: YouTube's own video is
+    // listed only from what its player receives on a YouTube watch page (youtubeAnswer).
+    const gv = isGoogleVideo(d.url);
     if (process.env.DOWNLOADER_DEBUG) {
       const range = reqHeaders.Range || reqHeaders.range;
-      console.error('[resp]', d.webContentsId, d.statusCode, d.resourceType, ct, range ? `range=${range}` : '', h['content-range'] ? `cr=${h['content-range']}` : '', ad ? 'AD' : '', d.url.slice(0, Number(process.env.DOWNLOADER_DEBUG) > 1 ? 2000 : 120));
+      console.error('[resp]', d.webContentsId, d.statusCode, d.resourceType, ct, range ? `range=${range}` : '', h['content-range'] ? `cr=${h['content-range']}` : '', ad ? 'AD' : '', gv ? 'GOOGLEVIDEO' : '', d.url.slice(0, Number(process.env.DOWNLOADER_DEBUG) > 1 ? 2000 : 120));
     }
+    if (gv) return;
     if (ad) {
       page.seen.add(d.url);
       return;
@@ -711,6 +735,70 @@ export class Core extends EventEmitter {
     return video;
   }
 
+  // YouTube: read the player's answers only until its video is listed with its length.
+  youtubeWanted(page) {
+    const id = youtubeId(page.wc.getURL());
+    if (!id) return false;
+    const v = this.pageVideos(page).find((x) => x.kind === 'youtube' && x.videoId === id);
+    return !v || !v.duration;
+  }
+
+  // An answer YouTube's player got on this page. Listed once it carries the
+  // watch page's own video (an ad has another video id); its length comes from
+  // the formats' end times.
+  youtubeAnswer(page, answer) {
+    const id = youtubeId(page.wc.getURL());
+    if (!id || this.pages.get(page.wc.id) !== page) return;
+    const mine = answer.segments.some((s) => s.videoId === id) || answer.formats.some((f) => f.videoId === id);
+    if (!mine) return;
+    page.ytId = id;
+    const ends = answer.formats.filter((f) => f.videoId === id && f.endMs).map((f) => f.endMs / 1000);
+    const duration = ends.length ? Math.max(...ends) : null;
+    let v = this.pageVideos(page).find((x) => x.kind === 'youtube' && x.videoId === id);
+    if (v) {
+      if (!v.duration && duration) {
+        v.duration = duration;
+        this.emit('change');
+      }
+      return;
+    }
+    v = this.addVideo(page, {
+      kind: 'youtube',
+      videoId: id,
+      url: page.wc.getURL(),
+      duration,
+      quality: 'as played',
+      qualities: [{ label: 'as played', yt: null }],
+      referer: page.wc.getURL(),
+    });
+    if (v) this.refreshYoutube(page, true);
+  }
+
+  // The qualities YouTube's player on the page offers, and the one it plays.
+  async refreshYoutube(page, now = false) {
+    const id = page.ytId;
+    const v = id && this.pageVideos(page).find((x) => x.kind === 'youtube' && x.videoId === id);
+    if (!v || page.ytRefreshing || (!now && Date.now() - (page.ytRefreshed || 0) < 3000)) return;
+    page.ytRefreshing = true;
+    try {
+      const info = await Promise.race([page.wc.mainFrame.executeJavaScript(playerInfo(id)), sleep(SCAN_TIMEOUT).then(() => null)]);
+      const qualities = qualitiesOf(info?.levels);
+      if (qualities.length) {
+        const playing = labelOfQuality(info.quality) || qualities[0].label;
+        const changed = qualities.map((q) => q.label).join() !== v.qualities.map((q) => q.label).join() || playing !== v.quality;
+        v.qualities = qualities;
+        v.quality = qualities.some((q) => q.label === playing) ? playing : qualities[0].label;
+        v.pageTitle = page.wc.getTitle() || v.pageTitle; // YouTube changes the title after moving to a video
+        if (changed) this.emit('change');
+      }
+    } catch {
+      // The page is between loads: next time.
+    } finally {
+      page.ytRefreshing = false;
+      page.ytRefreshed = Date.now();
+    }
+  }
+
   // Forget the videos of the previous page when a tab opens a new page.
   reset(wc) {
     const page = this.pageOf(wc);
@@ -726,6 +814,7 @@ export class Core extends EventEmitter {
     page.unsupported = null;
     page.media = [];
     page.order = '';
+    page.ytId = null;
     for (const [id, v] of this.videos) if (v.page === page) this.videos.delete(id);
     this.emit('change');
   }
@@ -832,7 +921,8 @@ export class Core extends EventEmitter {
     const v = this.videos.get(videoId);
     if (!v) throw new Error(`No video with id "${videoId}". Call list_videos to see the current ids.`);
     if (!v.canDownload) throw new Error(`Cannot download ${videoId}: ${v.reason}`);
-    const q = pickQuality(v, quality);
+    // YouTube: by default the quality its player plays on the page.
+    const q = v.kind === 'youtube' && (quality == null || quality === '') ? v.qualities.find((x) => x.label === v.quality) || v.qualities[0] : pickQuality(v, quality);
     const dir = folder || this.downloadDir;
     fs.mkdirSync(dir, { recursive: true });
     let base = sanitize(v.pageTitle || path.basename(new URL(v.url).pathname));
@@ -854,6 +944,7 @@ export class Core extends EventEmitter {
     // Reserve the name so a second download does not pick the same file.
     fs.writeFileSync(file, '');
     if (v.kind === 'file') this.downloadFile(v, dl);
+    else if (v.kind === 'youtube') this.downloadYoutube(v, dl, q);
     else this.downloadStream(v, dl, q);
     this.emit('change');
     return dl;
@@ -866,7 +957,44 @@ export class Core extends EventEmitter {
     this.ses.downloadURL(v.url, { headers: { Referer: v.referer } });
   }
 
+  // YouTube: its player plays the video in a hidden page while the app keeps
+  // what it receives (youtube.js); then ffmpeg joins video and audio.
+  downloadYoutube(v, dl, q) {
+    const abort = new AbortController();
+    dl.abort = abort;
+    const dir = `${dl.file}.parts`;
+    const run = async () => {
+      if (!this.openHidden) throw new Error('This build cannot play YouTube in the background.');
+      const { tracks } = await captureYoutube({
+        open: async () => {
+          const page = await this.openHidden();
+          this.hidden.add(page.wc.id);
+          return { wc: page.wc, close: () => (this.hidden.delete(page.wc.id), page.close()) };
+        },
+        watchUrl: `${new URL(v.url).origin}/watch?v=${v.videoId}`,
+        videoId: v.videoId,
+        quality: q?.yt ?? null,
+        dir,
+        signal: abort.signal,
+        progress: (f, bytes) => {
+          dl.progress = f;
+          dl.bytes = bytes;
+          this.emit('change');
+        },
+      });
+      await remux(tracks, dl.file);
+    };
+    run()
+      .finally(() => fs.rmSync(dir, { recursive: true, force: true }))
+      .then(
+        () => this.finish(dl, null),
+        (e) => this.finish(dl, e.message)
+      );
+  }
+
   onWillDownload(item, wc) {
+    // The hidden page YouTube's player plays in never downloads anything.
+    if (wc && this.hidden.has(wc.id)) return item.cancel();
     const queue = this.pendingFiles.get(item.getURL());
     const dl = queue?.shift();
     if (queue && !queue.length) this.pendingFiles.delete(item.getURL());
