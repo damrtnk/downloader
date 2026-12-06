@@ -1,0 +1,173 @@
+# Builds the installers on their own systems, smoke-tests each built app, and
+# on a version tag publishes them as a GitHub Release.
+#   Run by hand (tests only):  gh workflow run release.yml
+#   Release:                   git tag v0.1.0 && git push origin v0.1.0
+# It never runs on a plain push or a pull request.
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-24.04
+            files: |
+              dist/downloader-linux-x64.AppImage
+              dist/downloader-linux-x64.deb
+          - name: windows
+            os: windows-latest
+            files: dist/downloader-windows-x64-setup.exe
+          - name: macos
+            os: macos-latest
+            files: dist/downloader-macos-arm64.dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      # No signing identity is looked up in the runner's keychain (macOS uses
+      # the ad hoc identity "-" from electron-builder.yml).
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build the installers
+        run: npm run dist
+
+      # Linux: Ubuntu 24.04 blocks the sandbox for AppImages through AppArmor
+      # (kernel.apparmor_restrict_unprivileged_userns=1). The .deb installs an
+      # AppArmor profile, so Ubuntu users get the .deb, tested here with the
+      # restriction on. The AppImage must refuse to start there, and must work
+      # where the system allows the sandbox.
+      - name: 'Linux: virtual display'
+        if: runner.os == 'Linux'
+        run: command -v xvfb-run || { sudo apt-get update && sudo apt-get install -y xvfb; }
+
+      - name: 'Linux: the AppImage refuses to start without the sandbox'
+        if: runner.os == 'Linux'
+        env:
+          # The runtime unpacks itself instead of mounting with FUSE, which the
+          # runner may lack. Its launcher (AppRun) runs the same either way.
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          set +e
+          out=$(timeout 60 xvfb-run -a dist/downloader-linux-x64.AppImage --mcp </dev/null 2>&1)
+          code=$?
+          set -e
+          echo "$out"
+          echo "exit code: $code"
+          test "$code" = 1
+          grep -q 'Install the .deb instead' <<<"$out"
+
+      - name: 'Linux: install the .deb and smoke-test it (sandbox restriction on)'
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./dist/downloader-linux-x64.deb
+          test -f /etc/apparmor.d/downloader
+          echo "downloader is $(command -v downloader) -> $(readlink -f "$(command -v downloader)")"
+          DOWNLOADER_APP="$(command -v downloader)" xvfb-run -a node test/smoke.mjs --shot .proof/2.4/window-linux.png
+
+      - name: 'Linux: smoke-test the AppImage where the sandbox is allowed'
+        if: runner.os == 'Linux'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          DOWNLOADER_APP: dist/downloader-linux-x64.AppImage
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          xvfb-run -a node test/smoke.mjs --shot .proof/smoke/window-appimage.png
+
+      # Windows: the README says the installer installs per user, without
+      # admin, to %LOCALAPPDATA%\Programs\downloader\Downloader.exe, and that
+      # this file runs as an MCP server with --mcp.
+      - name: 'Windows: install silently and smoke-test the installed app'
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\downloader-windows-x64-setup.exe -ArgumentList '/S' -Wait -PassThru
+          "installer exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\downloader\Downloader.exe'
+          if (-not (Test-Path $app)) {
+            Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs') -Recurse -Filter *.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+            throw "not installed at $app"
+          }
+          "installed: $app"
+          $env:DOWNLOADER_APP = $app
+          node test/smoke.mjs --shot .proof/2.4/window-windows.png
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # macOS: the README says the app goes to /Applications and runs as an MCP
+      # server from /Applications/Downloader.app/Contents/MacOS/Downloader.
+      - name: 'macOS: install from the .dmg, check the ad hoc signature, smoke-test'
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach dist/downloader-macos-arm64.dmg -nobrowse -mountpoint /Volumes/downloader
+          cp -R /Volumes/downloader/Downloader.app /Applications/
+          hdiutil detach /Volumes/downloader
+          codesign -dv /Applications/Downloader.app 2>&1 | tee codesign.txt
+          grep -q 'Signature=adhoc' codesign.txt
+          codesign --verify --deep --strict --verbose=2 /Applications/Downloader.app
+          file /Applications/Downloader.app/Contents/MacOS/Downloader
+          DOWNLOADER_APP=/Applications/Downloader.app/Contents/MacOS/Downloader node test/smoke.mjs --shot .proof/2.4/window-macos.png
+
+      - name: Upload the window screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: window-${{ matrix.name }}
+          path: .proof/2.4/window-${{ matrix.name }}.png
+          if-no-files-found: warn
+
+      - name: Upload the installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    # Only for a version tag, and only after every system passed.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: release
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l release
+          for f in downloader-linux-x64.AppImage downloader-linux-x64.deb downloader-windows-x64-setup.exe downloader-macos-arm64.dmg; do
+            test -f "release/$f"
+          done
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Downloader $TAG" \
+            --notes "Install steps and agent commands: https://github.com/$GITHUB_REPOSITORY#readme" \
+            release/downloader-linux-x64.AppImage release/downloader-linux-x64.deb \
+            release/downloader-windows-x64-setup.exe release/downloader-macos-arm64.dmg
