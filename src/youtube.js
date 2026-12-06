@@ -118,7 +118,9 @@ export function watchAnswers(wc, { want = () => true, onAnswer, onRequest, buffe
 }
 
 // Runs in the hidden page every tick: reads the player's state and drives it
-// through its own controls. a: { id, quality, seek }.
+// through its own controls. a: { id, quality, seek, fast }. Fast (16 times
+// the speed, and seeking ahead) only once YouTube's server says the player's
+// own check of itself has passed; before that, normal speed.
 const DRIVE = (a) => `(() => {
   const a = ${JSON.stringify(a)};
   const out = { url: location.href };${FIND_PLAYER(a.id)}
@@ -147,9 +149,12 @@ const DRIVE = (a) => `(() => {
     return out;
   }
   if (out.status && out.status !== 'OK') return out;
-  if (a.quality && out.levels.includes(a.quality) && out.quality !== a.quality) p.setPlaybackQualityRange(a.quality, a.quality);
+  if (a.quality && out.levels.includes(a.quality) && out.quality !== a.quality) {
+    p.setPlaybackQualityRange(a.quality, a.quality);
+    out.pinned = true;
+  }
   if (a.seek != null) p.seekTo(a.seek, true);
-  else if (isFinite(v.duration)) {
+  else if (a.fast && isFinite(v.duration)) {
     // Ahead to the end of what the player already has, so it fetches the next part.
     for (let i = 0; i < v.buffered.length; i++) {
       const s = v.buffered.start(i), e = v.buffered.end(i);
@@ -157,7 +162,7 @@ const DRIVE = (a) => `(() => {
     }
   }
   if (out.state !== 1 && out.state !== 3) p.playVideo();
-  v.playbackRate = 16;
+  v.playbackRate = a.fast ? 16 : 1;
   return out;
 })()`;
 
@@ -168,7 +173,9 @@ const restorePref = (pref) => `(() => {
 })()`;
 
 const TICK = 700;
-const STALL = 45000; // no new segment for this long: the player stopped
+const RELOAD = 20000; // no new segment for this long: the page is loaded again (the kept segments stay)
+const RELOADS = 3;
+const STALL = 45000; // and after that, this long: the player stopped
 const MAX_SEEKS = 4; // tries to get one missing segment
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -187,9 +194,16 @@ export async function captureYoutube({ open, watchUrl, videoId, quality, dir, si
   let lastNew = Date.now();
   let bytes = 0;
   let sabrError = null;
+  // STREAM_PROTECTION_STATUS from YouTube's server: 1 the player's check of itself
+  // passed (its own PO token), 2 still pending, 3 required. While pending, the
+  // server sends little, and a player that ran ahead can stall for good.
+  let protection = null;
+  const debug = process.env.DOWNLOADER_DEBUG ? (...m) => console.error('[youtube]', ...m) : null;
   const keep = (answer) => {
+    debug?.('answer', JSON.stringify(Object.fromEntries(answer.seen)), answer.segments.map((s) => `${s.videoId === videoId ? '' : s.videoId + '/'}${s.itag}/${s.isInit ? 'init' : s.segment}`).join(' '), answer.protection != null ? `protection ${answer.protection}` : '', answer.error ? `error ${JSON.stringify(answer.error)}` : '');
     for (const f of answer.formats) if (f.videoId === videoId) formats.set(formatKey(f), f);
     if (answer.error) sabrError = answer.error;
+    if (answer.protection != null) protection = answer.protection;
     for (const s of answer.segments) {
       if (s.videoId !== videoId) continue; // an ad, or another video
       const key = formatKey(s);
@@ -218,6 +232,8 @@ export async function captureYoutube({ open, watchUrl, videoId, quality, dir, si
   let prefRead = false;
   let itags = {}; // itag -> the player's quality name (from the player's own data)
   let lastReload = 0;
+  let reloads = 0;
+  let pinReload = 0; // when to load the page again after asking for another quality
   const seeks = new Map(); // "key/segment" -> tries
   let lastSeek = 0;
   let st0 = null; // the player's state at the last tick
@@ -288,14 +304,19 @@ export async function captureYoutube({ open, watchUrl, videoId, quality, dir, si
         break;
       }
 
-      const st = await Promise.race([wc.executeJavaScript(DRIVE({ id: videoId, quality, seek, prefRead })).catch(() => null), sleep(3000).then(() => null)]);
+      const st = await Promise.race([wc.executeJavaScript(DRIVE({ id: videoId, quality, seek, prefRead, fast: protection !== 2 && protection !== 3 })).catch(() => null), sleep(3000).then(() => null)]);
       st0 = st;
+      debug?.('tick', JSON.stringify({ ...st, levels: undefined, itags: undefined, pref: undefined, url: undefined }), 'seek', seek, 'protection', protection, 'video', v, v && `${got.get(v).size}/${formats.get(v).endSegment + 1}`, 'audio', a, a && `${got.get(a).size}/${formats.get(a).endSegment + 1}`);
       if (st) {
         if (st.prefRead && !prefRead) {
           prefRead = true;
           pref = st.pref;
         }
         if (st.itags) itags = st.itags;
+        // Another quality was asked for: YouTube's player keeps that choice, but
+        // switching while it starts stalled it in 3 of 3 tries; a page loaded
+        // again starts in that quality.
+        if (st.pinned && !pinReload) pinReload = Date.now() + 1500;
         const host = (() => {
           try {
             return new URL(st.url).hostname;
@@ -315,8 +336,23 @@ export async function captureYoutube({ open, watchUrl, videoId, quality, dir, si
           wc.loadURL(watchUrl).catch(() => {});
         }
       }
+      if (pinReload > 0 && Date.now() > pinReload) {
+        pinReload = -1;
+        debug?.('asked for another quality: loading the page again');
+        lastReload = Date.now();
+        protection = null;
+        wc.loadURL(watchUrl).catch(() => {});
+      }
       if (sabrError && !got.size) throw new Error(`YouTube's server refused the stream (${sabrError.type || sabrError.code}).`);
-      if (Date.now() - lastNew > STALL) throw new Error("YouTube's player stopped sending the video.");
+      if (reloads < RELOADS && Date.now() - lastNew > RELOAD) {
+        // Stuck (seen in about 1 of 3 real runs, while the server's check was still pending): start the page over.
+        debug?.('stalled: loading the page again');
+        reloads++;
+        lastNew = Date.now();
+        protection = null;
+        lastReload = Date.now();
+        wc.loadURL(watchUrl).catch(() => {});
+      } else if (Date.now() - lastNew > STALL) throw new Error("YouTube's player stopped sending the video.");
       await sleep(TICK);
     }
   } finally {
