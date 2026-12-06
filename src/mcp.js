@@ -70,7 +70,7 @@ export async function startMcp(api) {
     {
       title: 'Download a video',
       description:
-        'Start downloading a found video. Streams (HLS, DASH, Vimeo's JSON) are saved as MP4 at the best quality unless you pick one; plain files keep their format. Returns a download id; ' +
+        'Start downloading a found video. Streams (HLS, DASH, Vimeo JSON) are saved as MP4 at the best quality unless you pick one; plain files keep their format. Returns a download id; ' +
         'use download_status to follow it, or set wait_seconds to wait here.',
       inputSchema: {
         video_id: z.string().describe('The id from open_page or list_videos, e.g. "v1"'),
