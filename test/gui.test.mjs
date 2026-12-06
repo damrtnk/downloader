@@ -35,19 +35,39 @@ export async function windowShot(app, pageUrl, file) {
 // list, so it is captured straight over the DevTools protocol.
 export async function captureTarget(port, urlPrefix) {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const t = targets.find((x) => x.type === 'page' && x.url.startsWith(urlPrefix));
-  if (!t) throw new Error(`no page target for ${urlPrefix}`);
+  // After a cross-site navigation the list may still hold the page's old
+  // target, which never answers: the newest match first, each with a time limit.
+  const found = targets.filter((x) => x.type === 'page' && x.url.startsWith(urlPrefix)).reverse();
+  if (!found.length) throw new Error(`no page target for ${urlPrefix}`);
+  let last;
+  for (const t of found) {
+    try {
+      return await shootTarget(t, 10000);
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last;
+}
+
+async function shootTarget(t, timeout) {
   const ws = new WebSocket(t.webSocketDebuggerUrl);
-  await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = j)));
-  const data = await new Promise((resolve, reject) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(m.data);
-      if (msg.id === 1) msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result.data);
-    };
-    ws.send(JSON.stringify({ id: 1, method: 'Page.captureScreenshot', params: { format: 'png' } }));
-  });
-  ws.close();
-  return Buffer.from(data, 'base64');
+  let timer;
+  try {
+    await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = j)));
+    const data = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('screenshot timed out')), timeout);
+      ws.onmessage = (m) => {
+        const msg = JSON.parse(m.data);
+        if (msg.id === 1) msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result.data);
+      };
+      ws.send(JSON.stringify({ id: 1, method: 'Page.captureScreenshot', params: { format: 'png' } }));
+    });
+    return Buffer.from(data, 'base64');
+  } finally {
+    clearTimeout(timer);
+    ws.close();
+  }
 }
 
 // A DevTools session on the page view (found by URL), for what Playwright

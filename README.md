@@ -39,13 +39,13 @@ It refuses to start without Chromium's sandbox. Ubuntu 24.04 and later block tha
 
 ## Use it
 
-Paste a page address and press Enter, or type words to search DuckDuckGo. The videos the page plays show up on the right. Press Download. Files go to your Downloads folder, at 1080p or the next lower quality the video has.
+Paste a page address and press Enter, or type words to search DuckDuckGo. The videos the page plays show up on the right, each as a card: a picture of the video, its length, the site's icon and the file name. Press Download. Files go to your Downloads folder, at 1080p or the next lower quality the video has. To pick another quality, use the menu next to MP4. To name the file yourself, click the pencil before you download.
 
 If nothing shows up, press play on the page. Some players load the video only then.
 
 Open more pages in tabs (Ctrl+T). Up to 3 downloads run at once, the rest wait their turn, and they keep going when you close their tab. The star saves a page to the bar under the address.
 
-The gear at the bottom of the panel opens Settings: light or dark look (or the system's), the download folder, the default quality (Highest, 1080p, 720p or 480p; the next lower one when a video doesn't have it), how many downloads run at once, a notification when one is done, ad blocking for new sites, and whether to keep a download history. An agent uses the same settings: it saves to the same folder at the same quality.
+At the bottom of the panel, the folder button opens your download folder and the trash button clears the list (the files stay). The gear opens Settings: light or dark look (or the system's), the download folder, the default quality (Highest, 1080p, 720p or 480p; the next lower one when a video doesn't have it), how many downloads run at once, a notification when one is done, ad blocking for new sites, and whether to keep a download history. An agent uses the same settings: it saves to the same folder at the same quality.
 
 To log in somewhere, just log in on the page. The login is remembered, stored encrypted with your system's key store.
 
@@ -85,7 +85,7 @@ Tools:
 
 - `open_page`: open a page and list the videos found on it
 - `list_videos`: list them again, for players that load late
-- `download_video`: download one, at the best quality or the one you pick
+- `download_video`: download one, at the default quality or the one you pick, with the file name and folder you give if you like
 - `download_status`: follow a download
 - `screenshot`, `click`: see the page, press play, close a cookie banner
 - `show_window`, `window_status`: a visible window for what only you can do, like a login or a captcha. The login is kept.

@@ -53,8 +53,21 @@ const MEDIA_SCAN = `(() => {
     const x = Math.max(r.left, 0), y = Math.max(r.top, 0);
     const w = Math.max(0, Math.min(r.right, vw) - x);
     const h = Math.max(0, Math.min(r.bottom, vh) - y);
+    // Something on top of it (a consent dialog, a pop-up): what shows at a few
+    // of its points belongs neither to it nor to its player (the ancestors
+    // about its size, where controls and captions sit).
+    let box = v;
+    for (let a = v.parentElement; a && a !== document.body; a = a.parentElement) {
+      const ar = a.getBoundingClientRect();
+      if (ar.width > r.width * 1.15 + 4 || ar.height > r.height * 1.3 + 4) break;
+      box = a;
+    }
+    const covered = w > 0 && h > 0 && [[0.5, 0.5], [0.25, 0.3], [0.75, 0.7]].some(([fx, fy]) => {
+      const el = document.elementFromPoint(x + w * fx, y + h * fy);
+      return el && !box.contains(el) && !el.contains(v) && !(el.shadowRoot && el.shadowRoot.contains(v));
+    });
     return { src: String(v.currentSrc || ''), duration: v.duration, muted: v.muted, loop: v.loop, volume: v.volume, paused: v.paused, area: w * h,
-      x, y, w, h, ready: v.readyState, time: v.currentTime, poster: !!v.poster };
+      x, y, w, h, ready: v.readyState, time: v.currentTime, poster: !!v.poster, covered };
   }).slice(0, 50);
 })()`;
 // Runs in a page's main frame: where its iframes are (an iframe's videos are
@@ -81,14 +94,15 @@ function cleanMedia(m) {
     ready: num(m.ready),
     time: num(m.time),
     poster: m.poster === true,
+    covered: m.covered === true,
   };
 }
 // Thumbnails: a picture of the video as the page shows it, taken once it shows
 // one (its poster, or a frame a moment into playing), and only while big
-// enough on screen. Tried for a while after a video is found, then given up.
+// enough on screen and not covered. Tried every second while its tab is in
+// front, so a video scrolled into view later still gets one.
 const THUMB_WIDTH = 256;
-const THUMB_TRIES = 60;
-const showsPicture = (m) => m.w >= 64 && m.h >= 36 && ((m.ready >= 2 && (m.time >= 1.5 || m.paused)) || (m.paused && m.poster));
+const showsPicture = (m) => !m.covered && m.w >= 64 && m.h >= 36 && ((m.ready >= 2 && (m.time >= 1.5 || m.paused)) || (m.paused && m.poster));
 
 // Lengths that match: within 1 s or 2 %.
 const sameLength = (a, b) => !!a && !!b && Math.abs(a - b) <= Math.max(1, 0.02 * b);
@@ -913,7 +927,7 @@ export class Core extends EventEmitter {
 
   // The page in front has videos without a thumbnail that may still get one.
   wantsThumbs(page) {
-    return this.thumbs && page === this.active && this.pageVideos(page).some((v) => !v.thumb && v.kind !== 'unsupported' && (v.thumbTries || 0) < THUMB_TRIES);
+    return this.thumbs && page === this.active && this.pageVideos(page).some((v) => !v.thumb && v.kind !== 'unsupported');
   }
 
   // Takes the thumbnails that can be taken now: the part of the page where a
@@ -926,8 +940,7 @@ export class Core extends EventEmitter {
     let changed = false;
     try {
       for (const v of this.listVideos(page.wc)) {
-        if (v.thumb || v.kind === 'unsupported' || (v.thumbTries || 0) >= THUMB_TRIES) continue;
-        v.thumbTries = (v.thumbTries || 0) + 1;
+        if (v.thumb || v.kind === 'unsupported') continue;
         const m = v.element;
         if (!m || !showsPicture(m)) continue;
         const rect = { x: Math.round(m.x), y: Math.round(m.y), width: Math.round(m.w), height: Math.round(m.h) };
@@ -982,9 +995,11 @@ export class Core extends EventEmitter {
   // plays a blob: address).
   rank(page, videos) {
     const media = page.media;
-    const byUrl = new Map(media.filter((m) => /^https?:/.test(m.src)).map((m) => [m.src, m]));
-    const streams = media.filter((m) => !/^https?:/.test(m.src));
     const better = (a, b) => withSound(b) - withSound(a) || isPreview(a) - isPreview(b) || b.area - a.area;
+    // Several elements may play one file (w3schools shows it twice): the best one counts.
+    const byUrl = new Map();
+    for (const m of media) if (/^https?:/.test(m.src) && (!byUrl.has(m.src) || better(m, byUrl.get(m.src)) < 0)) byUrl.set(m.src, m);
+    const streams = media.filter((m) => !/^https?:/.test(m.src));
     const element = new Map();
     for (const v of videos) {
       let m = v.kind === 'file' ? byUrl.get(v.url) : null;
