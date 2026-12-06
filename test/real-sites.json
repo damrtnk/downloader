@@ -30,5 +30,6 @@
   { "name": "Threads (Zuckerberg)", "url": "https://www.threads.com/@zuck/post/C9xRqbNPbx2" },
   { "name": "Business Insider, JW Player", "url": "https://www.businessinsider.com/how-illegal-sports-betting-actually-works-2026-11" },
   { "name": "Al Jazeera, Brightcove (Reject all, Play, pre-roll)", "url": "https://www.aljazeera.com/video/al-jazeera-world/2026/11/22/coxs-bazar-rohingya-life-in-exile", "click": [[1122, 690], [432, 347]], "wait": 25 },
+  { "name": "YouTube (Blender Studio, Coffee Run)", "url": "https://www.youtube.com/watch?v=PVGeM40dABA" },
   { "name": "Odysee (Brodie Robertson; Reject All)", "url": "https://odysee.com/@BrodieRobertson:5/apple-is-tracking-everything-you-do-on:e", "click": [1110, 773], "wait": 12 }
 ]

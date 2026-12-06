@@ -89,10 +89,11 @@ Then ask, for example: "Download the video on https://example.com/watch/123".
 - No DRM. Videos protected by Widevine, PlayReady or FairPlay, and encrypted streams, are refused.
 - No links to piracy sites.
 - Nothing phones home. No account, no analytics, no auto-update. Its only traffic is the pages you open.
+- No cracking YouTube. On YouTube the app does nothing clever. YouTube's own player, running in the app's browser, works out its addresses, signatures and tokens and fetches the video. The app keeps what that player receives. To get the whole video, it plays it in a hidden page, muted and sped up, through the player's normal controls. It never deciphers a signature, never makes a token, never calls YouTube's API and never sends a request of its own to YouTube's video servers. Why: getting around YouTube's cipher is the line a German court drew in the youtube-dl case (OLG Hamburg, 2024). If YouTube asks me to drop it, it goes.
 
 ## How it works
 
-It is an Electron app. It watches what its built-in browser loads and spots video files and HLS and DASH streams. It fetches a stream's parts itself, with the page's cookies, and the bundled ffmpeg joins them into one MP4.
+It is an Electron app. It watches what its built-in browser loads and spots video files and HLS and DASH streams. It fetches a stream's parts itself, with the page's cookies, and the bundled ffmpeg joins them into one MP4. YouTube is the exception: there it only keeps what YouTube's player fetches (see above), which takes about 10 seconds per minute of video, sometimes more.
 
 ## Run from source
 
