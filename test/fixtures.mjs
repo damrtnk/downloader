@@ -30,6 +30,8 @@
 //   offers/            a main video with sound, 5 ad videos from ad-network host names
 //                      (mapped to this server, see HOST_RULES) and 3 short muted previews
 //   audioonly/         an HLS stream with 720p, 360p and an audio-only variant
+//   childquery/        a master with a query (?tag=14), then its media playlists asked for
+//                      bare, video and audio (X and Reddit style): one entry
 //   signed/            an HLS stream whose playlists and parts answer 403 without the
 //                      signed query (Loom style: bare parts, the player adds the query)
 //   consent/           a consent dialog in a cross-site iframe (frame.html, served from the
@@ -62,7 +64,7 @@ const ENC = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '
 const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 
 // Bump when the site changes, so an old built copy is rebuilt.
-const VERSION = '2.15';
+const VERSION = '2.15b';
 
 // Ad-network host names the test pages use, all mapped to this machine by
 // Chromium's --host-resolver-rules, so no request leaves it.
@@ -340,7 +342,7 @@ const piece = (f, s, e) =>
 // 2.13: fewer wrong offers.
 function buildOffers(dir) {
   const d = (p) => path.join(dir, p);
-  for (const sub of ['offers/previews', 'offers/ads/hls', 'audioonly', 'signed']) fs.mkdirSync(d(sub), { recursive: true });
+  for (const sub of ['offers/previews', 'offers/ads/hls', 'audioonly', 'signed', 'childquery']) fs.mkdirSync(d(sub), { recursive: true });
   // The page's own video (6 s, with sound) and three 2 s previews (muted loops).
   fs.copyFileSync(d('sample.mp4'), d('offers/main.mp4'));
   for (const [n, size, f] of [[1, '320x180', 300], [2, '320x180', 500], [3, '256x144', 700]])
@@ -390,6 +392,20 @@ function buildOffers(dir) {
     d('audioonly/index.html'),
     `<!DOCTYPE html><title>Audio-only variant</title><body style="font-family:sans-serif"><h1>Audio-only variant</h1><p>The player loads an HLS stream whose lowest variant has no picture.</p>
 <script>fetch('master.m3u8').then((r) => r.text());</script></body>`
+  );
+
+  // X and Reddit style: the master has a query of its own, and the player asks for the
+  // media playlists it names (video, and audio apart) without it.
+  fs.writeFileSync(
+    d('childquery/index.html'),
+    `<!DOCTYPE html><title>Media playlists asked for bare</title><body style="font-family:sans-serif"><h1>Media playlists asked for bare</h1><p>The player loads a master with a query, then its video and audio playlists without one.</p>
+<script>
+(async () => {
+  await (await fetch('../alt/master.m3u8?tag=14')).text();
+  for (const u of ['../alt/video.m3u8', '../alt/audio.m3u8']) await (await fetch(u)).text();
+  document.title += ' (played)';
+})();
+</script></body>`
   );
 
   // Signed parts: the server answers 403 under signed/ without the query below.

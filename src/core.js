@@ -623,7 +623,16 @@ export class Core extends EventEmitter {
 
     if (pl.isMaster) {
       const children = [...pl.variants.map((v) => v.uri), ...pl.renditions.map((r) => r.uri)];
-      for (const c of children) page.childUrls.add(c);
+      for (const c of children) {
+        page.childUrls.add(c);
+        // A bare child address gets the master's query (partUrl, for signed CDNs), but the
+        // page's player may ask for it bare (X: `?tag=14`, Reddit): both are this master's.
+        const bare = new URL(c);
+        if (bare.search && bare.search === new URL(url).search) {
+          bare.search = '';
+          page.childUrls.add(bare.href);
+        }
+      }
       for (const [id, v] of this.videos) if (v.page === page && page.childUrls.has(v.url)) this.videos.delete(id);
       const best = pl.variants.find((v) => !v.audioOnly) || pl.variants[0];
       // Keys usually sit in the media playlist, so read the best one too.

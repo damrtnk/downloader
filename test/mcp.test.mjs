@@ -273,6 +273,11 @@ export async function run() {
     check(`"audio only" downloads the sound alone: ${path.basename(aoDone.file)}, ${aoProbe.duration.toFixed(1)} s, video: ${!!aoProbe.video}, audio: ${aoProbe.audio}`, () =>
       assert.ok(aoDone.state === 'done' && !aoProbe.video && aoProbe.audio && Math.abs(aoProbe.duration - DURATION) < 0.5)
     );
+    // 2.15: a master with a query, its media playlists asked for bare (X, Reddit): one entry, not three.
+    const cq = (await call('open_page', { url: `${site.url}childquery/`, wait_seconds: 3 })).data.videos;
+    check(`a master with a query and its media playlists asked for bare are one entry (${cq.map((v) => `${v.kind} ${v.qualities?.join('/')} ${new URL(v.url).pathname}${new URL(v.url).search}`).join(', ')})`, () =>
+      assert.ok(cq.length === 1 && cq[0].url.endsWith('alt/master.m3u8?tag=14') && cq[0].qualities.join() === '360p')
+    );
     const unsigned = await fetch(`${site.url}signed/360_0.ts`);
     const signed = (await call('open_page', { url: `${site.url}signed/`, wait_seconds: 3 })).data.videos;
     const sDone = (await call('download_video', { video_id: signed[0]?.id, wait_seconds: 60 })).data;
