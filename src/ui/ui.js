@@ -127,7 +127,25 @@ function setHtml(el, html) {
   return true;
 }
 
+// One video in the panel.
+function itemHtml(v, s) {
+  // Parts are playing that no known format explains: one line, nothing to download.
+  if (v.kind === 'unsupported') return `<p class="unsupported" data-testid="unsupported">${esc(v.reason)}</p>`;
+  const dlHtml = s.downloads.filter((d) => d.video_id === v.id).map(dlLine).join('');
+  return `<div class="item" data-testid="video-${esc(v.id)}">
+        <strong>${esc(v.page_title || 'Video')}</strong>
+        <div class="meta">${esc(describe(v))}</div>
+        ${v.can_download ? '' : `<div class="why">${esc(v.reason)}</div>`}
+        <div class="row">
+          ${v.can_download && v.qualities && v.qualities.length > 1 ? `<select data-q="${esc(v.id)}">${v.qualities.map((q) => `<option>${esc(q)}</option>`).join('')}</select>` : ''}
+          <button data-id="${esc(v.id)}" ${v.can_download ? '' : 'disabled'}>Download</button>
+        </div>
+        ${dlHtml}
+      </div>`;
+}
+
 let shownTab = null;
+let shownPage = null;
 function render(s) {
   renderTabs(s);
   renderBar(s);
@@ -144,42 +162,38 @@ function render(s) {
       .map((d) => `<div class="other" data-testid="download-${esc(d.id)}"><div class="name">${esc(d.file.split(/[\\/]/).pop())}</div>${dlLine(d)}</div>`)
       .join('')
   );
+  // The fold starts closed on every new page.
+  const pageKey = `${s.tab} ${s.url}`;
+  if (pageKey !== shownPage) $('#more').open = false;
+  shownPage = pageKey;
+  // The main video first; the rest (other clips, previews) folded under "N more on this page".
+  const rest = s.videos.slice(1);
+  $('#more').hidden = !rest.length;
+  setHtml($('#more summary'), `${rest.length} more on this page`);
   if (!s.videos.length) {
     setHtml($('#list'), s.url ? '<p class="empty">No video found yet. Start playing one on the page.</p>' : '<p class="empty">Open a page that plays a video.</p>');
+    setHtml($('#morelist'), '');
     return;
   }
   // Keep the picked qualities across re-renders.
   const chosen = {};
   document.querySelectorAll('select[data-q]').forEach((el) => (chosen[el.dataset.q] = el.value));
-  const changed = setHtml($('#list'), s.videos
-    .map((v) => {
-      // Parts are playing that no known format explains: one line, nothing to download.
-      if (v.kind === 'unsupported') return `<p class="unsupported" data-testid="unsupported">${esc(v.reason)}</p>`;
-      const dlHtml = s.downloads.filter((d) => d.video_id === v.id).map(dlLine).join('');
-      return `<div class="item" data-testid="video-${esc(v.id)}">
-        <strong>${esc(v.page_title || 'Video')}</strong>
-        <div class="meta">${esc(describe(v))}</div>
-        ${v.can_download ? '' : `<div class="why">${esc(v.reason)}</div>`}
-        <div class="row">
-          ${v.can_download && v.qualities && v.qualities.length > 1 ? `<select data-q="${esc(v.id)}">${v.qualities.map((q) => `<option>${esc(q)}</option>`).join('')}</select>` : ''}
-          <button data-id="${esc(v.id)}" ${v.can_download ? '' : 'disabled'}>Download</button>
-        </div>
-        ${dlHtml}
-      </div>`;
-    })
-    .join(''));
-  if (!changed) return;
+  const mainChanged = setHtml($('#list'), itemHtml(s.videos[0], s));
+  const restChanged = setHtml($('#morelist'), rest.map((v) => itemHtml(v, s)).join(''));
+  if (!mainChanged && !restChanged) return;
   document.querySelectorAll('select[data-q]').forEach((el) => {
     if (chosen[el.dataset.q]) el.value = chosen[el.dataset.q];
   });
 }
 
-$('#list').addEventListener('click', (e) => {
-  const id = e.target.closest('button')?.dataset.id;
-  if (!id) return;
-  const select = document.querySelector(`select[data-q="${id}"]`);
-  window.api.download(id, select ? select.value : undefined);
-});
+for (const list of [$('#list'), $('#morelist')]) {
+  list.addEventListener('click', (e) => {
+    const id = e.target.closest('button')?.dataset.id;
+    if (!id) return;
+    const select = document.querySelector(`select[data-q="${id}"]`);
+    window.api.download(id, select ? select.value : undefined);
+  });
+}
 
 window.api.onState(render);
 window.api.state().then(render);

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 import ffmpegPath from 'ffmpeg-static';
-import { build, serve, BUILT_APP } from './fixtures.mjs';
+import { build, serve, BUILT_APP, HOST_RULES, AD_HOSTS } from './fixtures.mjs';
 import { probe } from './mcp.test.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -119,7 +119,8 @@ export async function waitForPage(port, test, timeout = 20000) {
 export async function launch(env) {
   const port = 9300 + Math.floor(Math.random() * 500);
   const debug = `--remote-debugging-port=${port}`;
-  const [command, args] = BUILT_APP ? [BUILT_APP, [debug]] : [path.join(root, 'node_modules/.bin/electron'), [root, debug]];
+  // The ad-network host names of the test pages resolve to this machine.
+  const [command, args] = BUILT_APP ? [BUILT_APP, [debug, HOST_RULES]] : [path.join(root, 'node_modules/.bin/electron'), [root, debug, HOST_RULES]];
   const proc = spawn(command, args, {
     env: { ...process.env, ...env },
     stdio: 'ignore',
@@ -162,12 +163,19 @@ export async function run() {
     await page.press('#url', 'Enter');
 
     await page.waitForFunction(() => document.querySelectorAll('.item').length === 8, null, { timeout: 15000 });
+    // The page's main video is the plain MP4 it plays (its length read from the
+    // page); the streams are folded under "7 more on this page".
+    await page.waitForFunction(() => /^File · 6 s/.test(document.querySelector('#list .item .meta')?.textContent), null, { timeout: 15000 });
+    const fold = await page.locator('#more summary').innerText();
+    await page.click('#more summary');
     const items = await page.$$eval('.item', (els) =>
       els.map((e) => ({ text: e.innerText, disabled: e.querySelector('button').disabled }))
     );
-    check(`the panel lists 8 videos (${items.filter((i) => !i.disabled).length} downloadable)`, () => assert.equal(items.length, 8));
+    check(`the panel lists 8 videos (${items.filter((i) => !i.disabled).length} downloadable): the plain MP4 the page plays first, "${fold}"`, () =>
+      assert.ok(items.length === 8 && /^Test videos\nFile · 6 s/.test(items[0].text) && fold === '7 more on this page')
+    );
     const drms = items.filter((i) => /DRM/.test(i.text) && /Protected/.test(i.text));
-    check(`both DRM videos show the reason and their button is disabled (${drms.length})`, () => assert.ok(drms.length === 2 && drms.every((d) => d.disabled)));
+    check(`both DRM videos show the reason and their button is disabled (${drms.length})`, () => assert.ok(drms.length === 2 && drms.every((d) => d.disabled), JSON.stringify(items)));
 
     await page.waitForTimeout(1500); // let the video play a bit for the screenshot
     await windowShot(app, site.url, path.join(proof, 'gui-found.png'));
@@ -304,9 +312,10 @@ export async function run() {
     ]) {
       const pageUrl = `${site.url}pieces/${sub}/`;
       await type(pageUrl);
-      await page.waitForFunction((n) => document.querySelectorAll('#list .item').length === n, count, { timeout: 15000 });
+      await page.waitForFunction((n) => document.querySelectorAll('.item').length === n, count, { timeout: 15000 });
       await page.waitForTimeout(1000); // the player keeps fetching pieces: no extra entry may show up
-      const texts = await page.$$eval('#list > *', (els) => els.map((e) => e.innerText.replace(/\s+/g, ' ')));
+      // The main entry, then the folded ones.
+      const texts = await page.$$eval('#list > *, #morelist > *', (els) => els.map((e) => e.textContent.trim().replace(/\s+/g, ' ')));
       const item = page.locator('.item', { hasText: pick });
       const options = expectOptions ? await item.locator('select option').allInnerTexts() : [];
       check(`${label}: the window lists ${count === 1 ? 'one entry' : 'one entry per file'}: "${texts.join(' | ')}"`, () =>
@@ -329,6 +338,50 @@ export async function run() {
     }
     check('screenshots saved: .proof/2.12/window-one.png, window-one-saved.png, window-fb.png, window-fb-saved.png, window-bili.png, window-bili-saved.png', () =>
       assert.ok(['one', 'fb', 'bili'].every((s) => ['', '-saved'].every((x) => fs.existsSync(path.join(shots212, `window-${s}${x}.png`)))))
+    );
+
+    // 2.13: the main video first, no ads, the previews folded; an audio-only variant last.
+    const shots213 = path.join(proof, '2.13');
+    fs.mkdirSync(shots213, { recursive: true });
+    const offersUrl = `${site.url}offers/`;
+    await type(offersUrl);
+    await page.waitForFunction(() => document.querySelectorAll('.item').length === 4 && /more on this page/.test(document.querySelector('#more summary').textContent), null, { timeout: 15000 });
+    await page.waitForTimeout(2500); // the page keeps playing: the order must hold and no ad may show up
+    const panel = await page.evaluate(() => ({
+      main: [...document.querySelectorAll('#list .item')].map((e) => e.innerText.replace(/\s+/g, ' ')),
+      fold: document.querySelector('#more summary').textContent,
+      open: document.querySelector('#more').open,
+      folded: document.querySelectorAll('#morelist .item').length,
+      ids: [...document.querySelectorAll('.item')].map((e) => e.dataset.testid),
+    }));
+    const listed = (await page.evaluate(() => window.api.state())).videos;
+    check(`the ad-heavy page: the panel shows the main video ("${panel.main.join()}"), "${panel.fold}" closed, no ad (${listed.map((v) => new URL(v.url).pathname).join(', ')})`, () =>
+      assert.ok(
+        panel.main.length === 1 &&
+          listed[0].url.endsWith('/offers/main.mp4') &&
+          panel.fold === '3 more on this page' &&
+          !panel.open &&
+          panel.folded === 3 &&
+          listed.length === 4 &&
+          listed.every((v) => !AD_HOSTS.includes(new URL(v.url).hostname) && !v.url.includes('/offers/ads/'))
+      )
+    );
+    await windowShot(app, offersUrl, path.join(shots213, 'window-offers.png'));
+    await page.click('#more summary');
+    const openTexts = await page.$$eval('#morelist .item .meta', (els) => els.map((e) => e.textContent));
+    check(`opening the fold shows the 3 previews: "${openTexts.join('", "')}"`, () => assert.ok(openTexts.length === 3 && openTexts.every((t) => /^File · 2 s/.test(t))));
+    await windowShot(app, offersUrl, path.join(shots213, 'window-offers-open.png'));
+
+    await type(`${site.url}audioonly/`);
+    const aoItem = page.locator('#list .item', { hasText: 'Stream (HLS)' });
+    await aoItem.waitFor({ timeout: 15000 });
+    const aoOptions = await aoItem.locator('select option').allInnerTexts();
+    check(`an HLS stream with an audio-only variant: the menu reads ${aoOptions.join(', ')} (lowest video 360p, "audio only" last)`, () =>
+      assert.equal(aoOptions.join(), '720p,360p,audio only')
+    );
+    await windowShot(app, `${site.url}audioonly/`, path.join(shots213, 'window-audio-only.png'));
+    check('screenshots saved: .proof/2.13/window-offers.png, window-offers-open.png, window-audio-only.png', () =>
+      assert.ok(['window-offers', 'window-offers-open', 'window-audio-only'].every((f) => fs.existsSync(path.join(shots213, `${f}.png`))))
     );
   } finally {
     await app.browser.close().catch(() => {});

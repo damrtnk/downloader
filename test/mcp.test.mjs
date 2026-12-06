@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { build, serve, DURATION, BUILT_APP } from './fixtures.mjs';
+import { build, serve, DURATION, BUILT_APP, HOST_RULES, AD_HOSTS } from './fixtures.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const proof = path.join(root, '.proof');
@@ -29,7 +29,8 @@ export async function connect(extraEnv = {}) {
   const downloads = path.join(tmp, 'downloads');
   const transport = new StdioClientTransport({
     command: BUILT_APP ?? path.join(root, 'bin/downloader-mcp'),
-    args: BUILT_APP ? ['--mcp'] : [],
+    // The ad-network host names of the test pages resolve to this machine.
+    args: BUILT_APP ? ['--mcp', HOST_RULES] : [HOST_RULES],
     env: { ...process.env, DOWNLOADER_DIR: downloads, DOWNLOADER_PROFILE: path.join(tmp, 'profile'), ...extraEnv },
     stderr: 'ignore',
   });
@@ -193,6 +194,36 @@ export async function run() {
         assert.ok(p.audio);
       });
     }
+
+    // 2.13: the main video first, no ads, previews after it; an audio-only
+    // variant last; parts that need the playlist's signed query.
+    const offers = (await call('open_page', { url: `${site.url}offers/`, wait_seconds: 4 })).data.videos;
+    const adsListed = offers.filter((v) => AD_HOSTS.includes(new URL(v.url).hostname) || v.url.includes('/offers/ads/'));
+    check(`the ad-heavy page lists its main video first, then the 3 previews, no ad (${offers.map((v) => `${v.main ? 'main ' : ''}${new URL(v.url).pathname} ${v.duration_s} s`).join(', ')})`, () =>
+      assert.ok(
+        offers.length === 4 &&
+          adsListed.length === 0 &&
+          offers[0].main &&
+          offers[0].url.endsWith('/offers/main.mp4') &&
+          offers.slice(1).every((v) => !v.main && /\/offers\/previews\/p\d\.mp4$/.test(v.url))
+      )
+    );
+    const ao = (await call('open_page', { url: `${site.url}audioonly/`, wait_seconds: 3 })).data.videos;
+    check(`an HLS stream with an audio-only variant: the lowest quality is a video one, "audio only" last (${ao[0]?.qualities?.join(', ')})`, () =>
+      assert.ok(ao.length === 1 && ao[0].qualities.join() === '720p,360p,audio only')
+    );
+    const aoDone = (await call('download_video', { video_id: ao[0].id, quality: 'audio only', wait_seconds: 60 })).data;
+    const aoProbe = probe(aoDone.file);
+    check(`"audio only" downloads the sound alone: ${path.basename(aoDone.file)}, ${aoProbe.duration.toFixed(1)} s, video: ${!!aoProbe.video}, audio: ${aoProbe.audio}`, () =>
+      assert.ok(aoDone.state === 'done' && !aoProbe.video && aoProbe.audio && Math.abs(aoProbe.duration - DURATION) < 0.5)
+    );
+    const unsigned = await fetch(`${site.url}signed/360_0.ts`);
+    const signed = (await call('open_page', { url: `${site.url}signed/`, wait_seconds: 3 })).data.videos;
+    const sDone = (await call('download_video', { video_id: signed[0]?.id, wait_seconds: 60 })).data;
+    const sProbe = sDone.file ? probe(sDone.file) : {};
+    check(`signed parts (a bare part gives ${unsigned.status}) download with the playlist's query: ${path.basename(sDone.file || '')}, ${sProbe.duration?.toFixed(1)} s, ${sProbe.video?.width}x${sProbe.video?.height}, audio: ${sProbe.audio}`, () =>
+      assert.ok(unsigned.status === 403 && signed.length === 1 && sDone.state === 'done' && sProbe.video?.height === 360 && sProbe.audio && Math.abs(sProbe.duration - DURATION) < 0.5)
+    );
 
     const shot = await call('screenshot');
     const png = Buffer.from(shot.data.data, 'base64');

@@ -1,5 +1,5 @@
-// Tries real pages over MCP: open, list videos, download the first downloadable
-// one, check the file with ffprobe. Needs the internet.
+// Tries real pages over MCP: open, list videos, download the main one (the
+// first the app lists), check the file with ffprobe. Needs the internet.
 //   node test/real.mjs <page-url> ...     try the pages given
 //   node test/real.mjs --list            the list in test/real-sites.json, as a table
 //   add --best to download the best quality (default: the lowest, to be quick)
@@ -22,9 +22,10 @@ if (!sites.length) {
 }
 fs.mkdirSync(path.join(root, '.proof/real'), { recursive: true });
 
-// The page's main video: the longest one that can be downloaded.
-const mainVideo = (videos) =>
-  videos.filter((v) => v.can_download).sort((a, b) => (b.duration_s || 0) - (a.duration_s || 0) || (b.size_mb || 0) - (a.size_mb || 0))[0];
+// The page's main video: the app lists it first; else the first one that can be downloaded.
+const mainVideo = (videos) => [videos[0], ...videos].find((v) => v?.can_download);
+// The lowest quality with a picture ("audio only" comes last and has none).
+const lowestVideo = (v) => v.qualities?.filter((q) => q !== 'audio only').pop();
 
 const { client, call, tmp } = await connect();
 const rows = [];
@@ -39,14 +40,14 @@ for (const [i, site] of sites.entries()) {
     const shot = await call('screenshot');
     if (!shot.isError) fs.writeFileSync(path.join(root, `.proof/real/${String(i + 1).padStart(2, '0')}.png`), Buffer.from(shot.data.data, 'base64'));
     const videos = r.data.videos;
-    for (const v of videos) console.log(`  found ${v.id}: ${v.kind} ${v.qualities?.join('/') || ''} ${v.duration_s ?? '?'} s, can_download=${v.can_download} ${v.reason || ''} ${v.url.slice(0, 80)}`);
+    for (const v of videos) console.log(`  found ${v.id}${v.main ? ' (main)' : ''}: ${v.kind} ${v.qualities?.join('/') || ''} ${v.duration_s ?? '?'} s, can_download=${v.can_download} ${v.reason || ''} ${v.url.slice(0, 80)}`);
     const pick = mainVideo(videos);
     row.found = videos.length ? `yes (${[...new Set(videos.map((v) => v.kind))].join(', ')})` : 'no';
     if (!pick) {
       row.note = videos.length ? videos.map((v) => v.reason).filter(Boolean)[0] || 'nothing downloadable' : 'no video found';
       continue;
     }
-    const quality = best || !pick.qualities ? undefined : pick.qualities[pick.qualities.length - 1];
+    const quality = best || !pick.qualities ? undefined : lowestVideo(pick);
     const d = (await call('download_video', { video_id: pick.id, quality, wait_seconds: 300 })).data;
     if (d.state !== 'done') {
       row.downloaded = 'no';

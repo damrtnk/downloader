@@ -1,0 +1,30 @@
+# Our own additions to adservers.txt (same license as the app, MIT).
+# A line is a host name (it and its subdomains match), or a host name and a
+# path start ("host/path/"): then only addresses under that path match.
+# adservers.txt lists only subdomains, so the networks' whole domains are
+# added here, with the creative CDNs they serve their video ads from.
+
+# Google Ad Manager / IMA video ads
+doubleclick.net
+2mdn.net
+googlesyndication.com
+gvt1.com/videoplayback/
+
+# ExoClick
+exoclick.com
+exosrv.com
+exdynsrv.com
+magsrv.com
+realsrv.com
+afcdn.net
+
+# TrafficJunky
+trafficjunky.net
+trafficjunky.com
+adtng.com
+
+# JuicyAds
+juicyads.com
+
+# Promo clips of login dialogs (not the page's video)
+ttwstatic.com/obj/tiktok_web_login_static/

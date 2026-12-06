@@ -17,6 +17,11 @@
 //                      pieces through bytestart/byteend in the query (Facebook style)
 //   pieces/bili/       a video-only and an audio-only .m4s, both served as video/mp4,
 //                      fetched in pieces through Range headers (Bilibili style)
+//   offers/            a main video with sound, 5 ad videos from ad-network host names
+//                      (mapped to this server, see HOST_RULES) and 3 short muted previews
+//   audioonly/         an HLS stream with 720p, 360p and an audio-only variant
+//   signed/            an HLS stream whose playlists and parts answer 403 without the
+//                      signed query (Loom style: bare parts, the player adds the query)
 //   private/           a page whose video is served only after /login (cookie)
 //   safety/            a page that asks for the camera, microphone, location and
 //                      notifications, checks for Node.js, and starts two downloads by itself
@@ -45,7 +50,12 @@ const ENC = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '
 const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 
 // Bump when the site changes, so an old built copy is rebuilt.
-const VERSION = '2.12';
+const VERSION = '2.13';
+
+// Ad-network host names the test pages use, all mapped to this machine by
+// Chromium's --host-resolver-rules, so no request leaves it.
+export const AD_HOSTS = ['s0.2mdn.net', 'ads.trafficjunky.net', 'hw-cdn2.adtng.com', 'syndication.exoclick.com', 'ads.juicyads.com'];
+export const HOST_RULES = `--host-resolver-rules=${AD_HOSTS.map((h) => `MAP ${h} 127.0.0.1`).join(',')}`;
 
 export function build(dir) {
   const ready = path.join(dir, 'ready');
@@ -101,6 +111,7 @@ export function build(dir) {
 
   buildVimeo(dir);
   buildPieces(dir);
+  buildOffers(dir);
 
   // Behind a login
   fs.copyFileSync(path.join(dir, 'sample.mp4'), path.join(dir, 'private/secret.mp4'));
@@ -312,6 +323,84 @@ const piece = (f, s, e) =>
   );
 }
 
+// 2.13: fewer wrong offers.
+function buildOffers(dir) {
+  const d = (p) => path.join(dir, p);
+  for (const sub of ['offers/previews', 'offers/ads/hls', 'audioonly', 'signed']) fs.mkdirSync(d(sub), { recursive: true });
+  // The page's own video (6 s, with sound) and three 2 s previews (muted loops).
+  fs.copyFileSync(d('sample.mp4'), d('offers/main.mp4'));
+  for (const [n, size, f] of [[1, '320x180', 300], [2, '320x180', 500], [3, '256x144', 700]])
+    ff(['-f', 'lavfi', '-i', `testsrc=size=${size}:rate=25:duration=2`, '-f', 'lavfi', '-i', `sine=frequency=${f}:duration=2`, ...ENC, '-movflags', '+faststart', d(`offers/previews/p${n}.mp4`)]);
+  // Ad videos, each a copy of the sample, served under ad-network host names.
+  for (const n of [1, 2, 3, 4]) fs.copyFileSync(d('sample.mp4'), d(`offers/ads/a${n}.mp4`));
+  fs.writeFileSync(d('offers/ads/hls/master.m3u8'), '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n../../../hls/360.m3u8\n');
+  fs.writeFileSync(
+    d('offers/index.html'),
+    `<!DOCTYPE html><html><head><title>Ad-heavy page</title></head><body style="font-family:sans-serif;margin:8px">
+<h1 style="margin:0 0 8px">Ad-heavy page</h1>
+<div style="display:flex;gap:8px;align-items:flex-start">
+  <video id="main" src="main.mp4" width="480" autoplay controls></video>
+  <div id="ads" style="display:grid;gap:4px"></div>
+</div>
+<p style="margin:6px 0">More videos (hover previews):</p>
+<div style="display:flex;gap:6px">
+  <video src="previews/p1.mp4" width="120" muted loop autoplay></video>
+  <video src="previews/p2.mp4" width="120" muted loop autoplay></video>
+  <video src="previews/p3.mp4" width="120" muted loop autoplay></video>
+</div>
+<script>
+  // Five ads from ad networks: three video files played by <video> elements, one
+  // MP4 and one HLS stream fetched by script.
+  const port = location.port;
+  const ads = document.getElementById('ads');
+  for (const [host, n] of [['s0.2mdn.net', 1], ['ads.trafficjunky.net', 2], ['hw-cdn2.adtng.com', 3]]) {
+    const v = document.createElement('video');
+    Object.assign(v, { src: 'http://' + host + ':' + port + '/offers/ads/a' + n + '.mp4', muted: true, autoplay: true, loop: true, width: 150 });
+    ads.append(v);
+  }
+  fetch('http://syndication.exoclick.com:' + port + '/offers/ads/a4.mp4').then((r) => r.arrayBuffer());
+  fetch('http://ads.juicyads.com:' + port + '/offers/ads/hls/master.m3u8').then((r) => r.text());
+</script>
+</body></html>`
+  );
+
+  // HLS with an audio-only variant (its CODECS name no video codec), like JW Player's.
+  fs.writeFileSync(
+    d('audioonly/master.m3u8'),
+    '#EXTM3U\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="mp4a.40.2,avc1.64001f"\n../hls/720.m3u8\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS="mp4a.40.2,avc1.64001e"\n../hls/360.m3u8\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=120000,CODECS="mp4a.40.2"\n../alt/audio.m3u8\n'
+  );
+  fs.writeFileSync(
+    d('audioonly/index.html'),
+    `<!DOCTYPE html><title>Audio-only variant</title><body style="font-family:sans-serif"><h1>Audio-only variant</h1><p>The player loads an HLS stream whose lowest variant has no picture.</p>
+<script>fetch('master.m3u8').then((r) => r.text());</script></body>`
+  );
+
+  // Signed parts: the server answers 403 under signed/ without the query below.
+  // The playlists name their parts bare, like Loom's; the player adds the query.
+  fs.writeFileSync(d('signed/master.m3u8'), '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n360.m3u8\n');
+  fs.writeFileSync(d('signed/360.m3u8'), fs.readFileSync(d('hls/360.m3u8'), 'utf8'));
+  for (const n of [0, 1, 2]) fs.copyFileSync(d(`hls/360_${n}.ts`), d(`signed/360_${n}.ts`));
+  fs.writeFileSync(
+    d('signed/index.html'),
+    `<!DOCTYPE html><title>Signed parts</title><body style="font-family:sans-serif"><h1>Signed parts</h1><p>Every request needs the signed query; the player adds it to each part.</p>
+<script>
+(async () => {
+  const q = '?${SIGNED_QUERY}';
+  await (await fetch('master.m3u8' + q)).text();
+  const media = await (await fetch('360.m3u8' + q)).text();
+  for (const line of media.split('\\n')) if (line && !line.startsWith('#')) await (await fetch(line + q)).arrayBuffer();
+  document.title += ' (played)';
+})();
+</script></body>`
+  );
+}
+
+// The CloudFront-style query the signed/ stand-in needs on every request.
+export const SIGNED_QUERY = 'Policy=eyJTdGF0ZW1lbnQiOltdfQ__&Signature=test-signature~ok&Key-Pair-Id=KTEST';
+
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.mp4': 'video/mp4',
@@ -342,6 +431,13 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = f
       res.writeHead(403, { 'Content-Type': 'text/html' }).end('<!DOCTYPE html><title>Members only</title><h1>Log in first.</h1>');
       return;
     }
+    // Like a signed CDN: no valid signature in the query, no answer.
+    if (url.pathname.startsWith('/signed/') && !url.pathname.endsWith('/index.html') && url.pathname !== '/signed/' && url.searchParams.get('Signature') !== 'test-signature~ok') {
+      res.writeHead(403, { 'Content-Type': 'text/plain' }).end('missing signature');
+      return;
+    }
+    // Ad networks let any page fetch their files.
+    if (url.pathname.startsWith('/offers/ads/')) res.setHeader('Access-Control-Allow-Origin', '*');
     if (requireReferer) {
       res.setHeader('Access-Control-Allow-Origin', '*');
       if (!(req.headers.referer || '').startsWith(requireReferer)) {

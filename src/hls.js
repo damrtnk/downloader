@@ -30,10 +30,24 @@ export function protectionOf(keys) {
   return result;
 }
 
+// Codecs that carry pictures; a variant whose CODECS names none of them is audio only.
+const VIDEO_CODECS = /^(avc[1-4]|hvc1|hev1|dvh1|dvhe|vp0?[89]|vp09|av01|mp4v)/i;
+
+// A part's address. Like the players of signed CDNs (CloudFront: Policy,
+// Signature, Key-Pair-Id), a relative address with no query of its own on the
+// playlist's own server gets the playlist's query: a bare part would get 403.
+export function partUrl(u, baseUrl) {
+  const out = new URL(u, baseUrl);
+  const base = new URL(baseUrl);
+  const relative = !/^[a-z][a-z0-9+.-]*:/i.test(u);
+  if (relative && !u.includes('?') && base.search && out.origin === base.origin) out.search = base.search;
+  return out.href;
+}
+
 export function parseM3u8(text, baseUrl) {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (!lines.length || !lines[0].startsWith('#EXTM3U')) return null;
-  const abs = (u) => new URL(u, baseUrl).href;
+  const abs = (u) => partUrl(u, baseUrl);
   const keys = [];
   const variants = [];
   const renditions = [];
@@ -59,6 +73,7 @@ export function parseM3u8(text, baseUrl) {
           uri: abs(uri),
           bandwidth: Number(a.BANDWIDTH) || 0,
           resolution: a.RESOLUTION || null,
+          codecs: a.CODECS || null,
           audio: a.AUDIO || null,
         });
       }
@@ -87,6 +102,11 @@ export function parseM3u8(text, baseUrl) {
     }
   }
   variants.sort((a, b) => b.bandwidth - a.bandwidth);
+  // Audio only: its CODECS name no video codec, or it has no RESOLUTION and
+  // no CODECS while other variants have a RESOLUTION.
+  const anyResolution = variants.some((v) => v.resolution);
+  for (const v of variants)
+    v.audioOnly = v.codecs ? !v.codecs.split(',').some((c) => VIDEO_CODECS.test(c.trim())) : anyResolution && !v.resolution;
   return {
     isMaster: variants.length > 0,
     variants,

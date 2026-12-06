@@ -12,6 +12,7 @@ import { parseMpd } from './dash.js';
 import { parseVimeo, looksVimeoManifest, hasDrmBoxes } from './vimeo.js';
 import { downloadTracks, hlsParts } from './segments.js';
 import { probeMp4, groupFiles, fileKey, wholeUrl, hasRangeQuery } from './pieces.js';
+import { isAdUrl } from './ads.js';
 
 // Our own requests carry the page's Referer in this header; it is swapped for a
 // real Referer just before sending (Chromium refuses a cross-site Referer set
@@ -33,6 +34,42 @@ const STREAM_KINDS = new Set([...MANIFEST_KINDS, 'pieces']);
 const MAX_PIECE_FILES = 24;
 const PROBE_TIMEOUT = 20000;
 const DRM_REASON = 'Protected by DRM. We do not download DRM-protected videos.';
+// How often the pages with several videos are looked at, to tell the main one.
+const SCAN_EVERY = 1000;
+const SCAN_TIMEOUT = 1500;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Runs in each frame of a page: what its <video> elements play, and how much of
+// each is on screen. Only plain values come back; they are checked again here.
+const MEDIA_SCAN = `(() => {
+  const vw = innerWidth, vh = innerHeight;
+  return Array.from(document.querySelectorAll('video'), (v) => {
+    const r = v.getBoundingClientRect();
+    const w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
+    const h = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+    return { src: String(v.currentSrc || ''), duration: v.duration, muted: v.muted, loop: v.loop, volume: v.volume, paused: v.paused, area: w * h };
+  }).slice(0, 50);
+})()`;
+
+function cleanMedia(m) {
+  if (!m || typeof m !== 'object') return null;
+  const num = (x) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : 0);
+  return {
+    src: typeof m.src === 'string' ? m.src.slice(0, 4000) : '',
+    duration: num(m.duration) || null,
+    muted: m.muted === true,
+    loop: m.loop === true,
+    volume: num(m.volume),
+    paused: m.paused !== false,
+    area: Math.round(num(m.area)),
+  };
+}
+
+// Lengths that match: within 1 s or 2 %.
+const sameLength = (a, b) => !!a && !!b && Math.abs(a - b) <= Math.max(1, 0.02 * b);
+const withSound = (m) => !!m && !m.paused && !m.muted && m.volume > 0;
+// A short muted loop: a preview, not the page's video.
+const isPreview = (m) => !!m && m.muted && m.loop;
 
 function lowerHeaders(h = {}) {
   const out = {};
@@ -55,9 +92,11 @@ function uniquePath(dir, base, ext) {
   return p;
 }
 
-// "720p" from a height, else the bitrate.
-function labelOf(height, bandwidth) {
-  if (height) return `${height}p`;
+// "720p" from the picture's shorter side (a 720x1280 portrait video is 720p),
+// else the bitrate.
+export function labelOf(width, height, bandwidth) {
+  const side = width && height ? Math.min(width, height) : height;
+  if (side) return `${side}p`;
   if (bandwidth) return `${Math.round(bandwidth / 1000)} kbps`;
   return 'default';
 }
@@ -112,7 +151,7 @@ function piecesEntry(files) {
   const audios = files.filter((f) => !f.info.hasVideo).sort((a, b) => bw(b) - bw(a));
   const qualities = dedupe(
     (videos.length ? videos : audios).map((f) => ({
-      label: labelOf(f.info.height, bw(f) || null),
+      label: labelOf(f.info.width, f.info.height, bw(f) || null),
       height: f.info.height,
       bandwidth: bw(f) || null,
       files: f.info.hasVideo && !f.info.hasAudio && audios.length ? [f, audios[0]] : [f],
@@ -148,6 +187,11 @@ export class Core extends EventEmitter {
     this.nextDownload = 1;
     if (webContents) this.addPage(webContents);
     this.attach();
+    // Pages with several videos are looked at every second to tell the main one.
+    this.scanTimer = setInterval(() => {
+      for (const page of this.pages.values()) if (this.pageVideos(page).length > 1) this.scanMedia(page);
+    }, SCAN_EVERY);
+    this.scanTimer.unref?.();
   }
 
   // The first page, which the agent uses.
@@ -156,7 +200,7 @@ export class Core extends EventEmitter {
   }
 
   addPage(wc) {
-    const page = { wc, seen: new Set(), childUrls: new Set(), generation: 0, parts: 0, pending: 0, pieces: new Map(), probing: 0 };
+    const page = { wc, seen: new Set(), childUrls: new Set(), generation: 0, parts: 0, pending: 0, pieces: new Map(), probing: 0, media: [], order: '' };
     this.pages.set(wc.id, page);
     if (!this.active) this.active = page;
     return page;
@@ -220,9 +264,15 @@ export class Core extends EventEmitter {
     if (!/^https?:/.test(d.url)) return;
     const h = lowerHeaders(d.responseHeaders);
     const ct = (h['content-type'] || '').toLowerCase();
+    // Ads are never listed: a response from an ad-serving host.
+    const ad = isAdUrl(d.url);
     if (process.env.DOWNLOADER_DEBUG) {
       const range = reqHeaders.Range || reqHeaders.range;
-      console.error('[resp]', d.webContentsId, d.statusCode, d.resourceType, ct, range ? `range=${range}` : '', h['content-range'] ? `cr=${h['content-range']}` : '', d.url.slice(0, Number(process.env.DOWNLOADER_DEBUG) > 1 ? 2000 : 120));
+      console.error('[resp]', d.webContentsId, d.statusCode, d.resourceType, ct, range ? `range=${range}` : '', h['content-range'] ? `cr=${h['content-range']}` : '', ad ? 'AD' : '', d.url.slice(0, Number(process.env.DOWNLOADER_DEBUG) > 1 ? 2000 : 120));
+    }
+    if (ad) {
+      page.seen.add(d.url);
+      return;
     }
     const p = new URL(d.url).pathname.toLowerCase();
     const referer = reqHeaders.Referer || reqHeaders.referer || page.wc.getURL();
@@ -275,7 +325,7 @@ export class Core extends EventEmitter {
       return;
     }
     if (page.pieces.size >= MAX_PIECE_FILES || page.pending > 0) return;
-    if (this.listVideos(page.wc).some((v) => MANIFEST_KINDS.has(v.kind))) return;
+    if (this.pageVideos(page).some((v) => MANIFEST_KINDS.has(v.kind))) return;
     let total = null;
     const cr = h['content-range'];
     if (cr && /\/(\d+)$/.test(cr)) total = Number(cr.match(/\/(\d+)$/)[1]);
@@ -331,7 +381,7 @@ export class Core extends EventEmitter {
   // together: a video-only and an audio-only file become one entry, each video
   // file one quality) and updates the list, keeping each entry's id.
   updatePieces(page) {
-    const old = this.listVideos(page.wc).filter((v) => v.kind === 'pieces');
+    const old = this.pageVideos(page).filter((v) => v.kind === 'pieces');
     const kept = new Set();
     for (const files of groupFiles([...page.pieces.values()].filter((f) => f.info))) {
       const entry = piecesEntry(files);
@@ -353,7 +403,7 @@ export class Core extends EventEmitter {
   // soon as a stream is found.
   checkUnsupported(page, url) {
     if (page.parts < UNKNOWN_PARTS || page.pending > 0 || page.probing > 0 || page.unsupported) return;
-    if (this.listVideos(page.wc).some((v) => STREAM_KINDS.has(v.kind))) return;
+    if (this.pageVideos(page).some((v) => STREAM_KINDS.has(v.kind))) return;
     page.unsupported = this.addVideo(page, { kind: 'unsupported', url: url || page.wc.getURL(), canDownload: false, reason: UNSUPPORTED });
   }
 
@@ -446,7 +496,7 @@ export class Core extends EventEmitter {
     const tracksOf = (videoRep) => [videoRep, mpd.audio[0]].filter(Boolean);
     const qualities = dedupe(
       (mpd.video.length ? mpd.video : mpd.audio).map((r) => ({
-        label: labelOf(r.height, r.bandwidth),
+        label: labelOf(r.width, r.height, r.bandwidth),
         height: r.height,
         bandwidth: r.bandwidth,
         reps: mpd.video.length ? tracksOf(r) : [r],
@@ -488,7 +538,7 @@ export class Core extends EventEmitter {
       const children = [...pl.variants.map((v) => v.uri), ...pl.renditions.map((r) => r.uri)];
       for (const c of children) page.childUrls.add(c);
       for (const [id, v] of this.videos) if (v.page === page && page.childUrls.has(v.url)) this.videos.delete(id);
-      const best = pl.variants[0];
+      const best = pl.variants.find((v) => !v.audioOnly) || pl.variants[0];
       // Keys usually sit in the media playlist, so read the best one too.
       let protection = pl.protection;
       let duration = null;
@@ -502,12 +552,16 @@ export class Core extends EventEmitter {
       } catch (e) {
         console.error('[hls] variant fetch failed', e.message);
       }
+      // An audio-only variant is never a video quality: it comes last, as "audio only".
+      const withVideo = pl.variants.filter((v) => !v.audioOnly);
+      const audioOnly = withVideo.length ? pl.variants.find((v) => v.audioOnly) : null;
       const qualities = dedupe(
-        pl.variants.map((v) => {
-          const height = v.resolution ? Number(v.resolution.split('x')[1]) : null;
-          return { label: labelOf(height, v.bandwidth), height, bandwidth: v.bandwidth, streamUrl: v.uri, audioUrl: audioFor(v, pl.renditions)?.uri || null };
+        (withVideo.length ? withVideo : pl.variants).map((v) => {
+          const [width, height] = v.resolution ? v.resolution.split('x').map(Number) : [null, null];
+          return { label: labelOf(width, height, v.bandwidth), height, bandwidth: v.bandwidth, streamUrl: v.uri, audioUrl: audioFor(v, pl.renditions)?.uri || null };
         })
       );
+      if (audioOnly) qualities.push({ label: 'audio only', audioOnly: true, height: null, bandwidth: audioOnly.bandwidth, streamUrl: audioOnly.uri, audioUrl: null });
       this.addVideo(page, {
         gen,
         kind: 'hls',
@@ -556,6 +610,8 @@ export class Core extends EventEmitter {
     };
     this.videos.set(id, video);
     this.emit('change');
+    // A second video: look at the page's elements now to tell the main one.
+    if (this.pageVideos(page).length > 1) this.scanMedia(page);
     return video;
   }
 
@@ -571,14 +627,86 @@ export class Core extends EventEmitter {
     page.pieces.clear();
     page.probing = 0;
     page.unsupported = null;
+    page.media = [];
+    page.order = '';
     for (const [id, v] of this.videos) if (v.page === page) this.videos.delete(id);
     this.emit('change');
   }
 
-  // The videos of one page (default: the first page, the agent's).
+  // A page's videos in the order they were found.
+  pageVideos(page) {
+    return [...this.videos.values()].filter((v) => v.page === page);
+  }
+
+  // The videos of one page (default: the first page, the agent's), the main
+  // one first (see rank).
   listVideos(wc = this.wc) {
     const page = this.pages.get(wc?.id);
-    return [...this.videos.values()].filter((v) => v.page === page);
+    return page ? this.rank(page, this.pageVideos(page)) : [];
+  }
+
+  // Looks at the page's <video> elements (every frame), then re-ranks; the
+  // list changes only when the order does.
+  async scanMedia(page) {
+    if (page.scanning) return;
+    const gen = page.generation;
+    page.scanning = true;
+    try {
+      if (page.wc.isDestroyed()) return;
+      const frames = page.wc.mainFrame.framesInSubtree;
+      const found = await Promise.all(
+        frames.map((f) => Promise.race([f.executeJavaScript(MEDIA_SCAN).catch(() => []), sleep(SCAN_TIMEOUT).then(() => [])]))
+      );
+      if (page.generation !== gen || this.pages.get(page.wc.id) !== page) return;
+      page.media = found.flatMap((list) => (Array.isArray(list) ? list.slice(0, 50) : [])).map(cleanMedia).filter(Boolean);
+    } catch {
+      // A page between loads: try again next time.
+    } finally {
+      page.scanning = false;
+    }
+    const order = this.listVideos(page.wc).map((v) => `${v.id}:${Math.round(v.duration || 0)}`).join();
+    if (order !== page.order) {
+      page.order = order;
+      this.emit('change');
+    }
+  }
+
+  // The main video first: the one playing with sound, else one that isn't a
+  // short muted preview, the biggest on screen, the longest, the sharpest;
+  // ties keep the order found. A video is matched to the element that plays
+  // it: by address for a plain file, by length for a stream (its element
+  // plays a blob: address).
+  rank(page, videos) {
+    const media = page.media;
+    const byUrl = new Map(media.filter((m) => /^https?:/.test(m.src)).map((m) => [m.src, m]));
+    const streams = media.filter((m) => !/^https?:/.test(m.src));
+    const better = (a, b) => withSound(b) - withSound(a) || isPreview(a) - isPreview(b) || b.area - a.area;
+    const element = new Map();
+    for (const v of videos) {
+      let m = v.kind === 'file' ? byUrl.get(v.url) : null;
+      if (!m && v.kind !== 'file') {
+        const fits = streams.filter((x) => (v.kind === 'unsupported' ? x.src : sameLength(x.duration, v.duration)));
+        m = fits.sort(better)[0];
+      }
+      // A plain file's length is known once its element has read it.
+      if (m && v.kind === 'file' && !v.duration && m.duration) v.duration = m.duration;
+      element.set(v, m);
+    }
+    const height = (v) => v.qualities?.[0]?.height || 0;
+    const num = (v) => Number(v.id.slice(1));
+    return [...videos].sort((a, b) => {
+      const ma = element.get(a);
+      const mb = element.get(b);
+      return (
+        withSound(mb) - withSound(ma) ||
+        isPreview(ma) - isPreview(mb) ||
+        (mb?.area || 0) - (ma?.area || 0) ||
+        (b.duration || 0) - (a.duration || 0) ||
+        height(b) - height(a) ||
+        (b.size || 0) - (a.size || 0) ||
+        num(a) - num(b)
+      );
+    });
   }
 
   download(videoId, { folder, quality } = {}) {
@@ -631,6 +759,7 @@ export class Core extends EventEmitter {
       item.cancel();
       const isVideo = /^(video|audio)\//.test(mime) || PLAIN_EXT.test(new URL(url).pathname);
       const page = this.pageOf(wc);
+      if (isVideo && isAdUrl(url)) return;
       if (isVideo && page && !page.seen.has(url)) {
         page.seen.add(url);
         this.addVideo(page, { kind: 'file', url, mime: mime || null, size: item.getTotalBytes() || null, referer: page.wc.getURL(), canDownload: true, offeredByPage: true });

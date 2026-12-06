@@ -21,6 +21,8 @@ export async function startMcp(api) {
         'Videos are found by watching what the page loads, so a video only shows up once the page starts loading it. ' +
         'If nothing shows up, take a screenshot: the page may need a click on a play button or a cookie banner (use click). ' +
         'If the page needs a login or a captcha, use show_window and let the user do it; the login is remembered. ' +
+        'The list starts with the page\'s main video (main: true): the one playing with sound, else the biggest on screen or the longest; the rest are other clips and previews. Videos from ad networks are never listed. ' +
+        'A stream quality labelled "audio only" has no picture. ' +
         'DRM-protected and encrypted streams are refused on purpose. ' +
         'An entry of kind "pieces" is a file the page\'s player fetches by script, often in pieces (sometimes a video file and an audio file side by side); it downloads as one MP4. ' +
         'An entry of kind "unsupported" means the page plays a video whose format the app cannot read yet; it cannot be downloaded.',
@@ -54,7 +56,7 @@ export async function startMcp(api) {
     'list_videos',
     {
       title: 'List found videos',
-      description: 'List the videos found on the current page so far. Each has an id for download_video, and can_download/reason.',
+      description: 'List the videos found on the current page so far, the main one first (main: true); ads are left out. Each has an id for download_video, and can_download/reason.',
       inputSchema: {
         wait_seconds: z.number().min(0).max(60).default(0).describe('Wait this long before listing (default 0)'),
       },

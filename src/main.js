@@ -52,9 +52,11 @@ function lockDown(ses) {
 // Keep stdout clean for the MCP protocol: logs go to stderr.
 if (MCP) console.log = (...a) => console.error(...a);
 
-function publicVideo(v) {
+// The list comes main video first; `main` marks it.
+function publicVideo(v, i) {
   return {
     id: v.id,
+    main: i === 0,
     kind: v.kind,
     can_download: v.canDownload,
     reason: v.reason,
