@@ -21,18 +21,59 @@ $('#marks').addEventListener('click', (e) => {
   else window.api.openBookmark(mark.dataset.url);
 });
 
+// Tabs: a click selects one, × or a middle click closes it, + opens a new one.
+$('#newtab').addEventListener('click', () => window.api.newTab());
+$('#tablist').addEventListener('click', (e) => {
+  const tab = e.target.closest('.tab');
+  if (!tab) return;
+  if (e.target.closest('.close')) window.api.closeTab(Number(tab.dataset.id));
+  else window.api.selectTab(Number(tab.dataset.id));
+});
+$('#tablist').addEventListener('auxclick', (e) => {
+  const tab = e.target.closest('.tab');
+  if (tab && e.button === 1) window.api.closeTab(Number(tab.dataset.id));
+});
+window.api.onFocusAddress(() => {
+  $('#url').value = '';
+  $('#url').focus();
+});
+
 // Shortcuts with the focus in the window's bar (the page view's are in main.js).
 document.addEventListener('keydown', (e) => {
-  const only = (mod) => ['altKey', 'ctrlKey', 'shiftKey', 'metaKey'].every((m) => e[m] === (m === mod));
+  const only = (...mods) => ['altKey', 'ctrlKey', 'shiftKey', 'metaKey'].every((m) => e[m] === mods.includes(m));
+  const key = e.key.toLowerCase();
+  const tabs = document.body.classList.contains('tabs-on');
   const action =
     only('altKey') && e.key === 'ArrowLeft' ? 'back'
     : only('altKey') && e.key === 'ArrowRight' ? 'forward'
-    : (only(null) && e.key === 'F5') || (only('ctrlKey') && e.key.toLowerCase() === 'r') ? 'reload'
+    : (only() && e.key === 'F5') || (only('ctrlKey') && key === 'r') ? 'reload'
+    : !tabs ? null
+    : only('ctrlKey') && key === 't' ? 'newTab'
+    : only('ctrlKey') && key === 'w' ? 'closeTab'
+    : only('ctrlKey') && e.key === 'Tab' ? 'nextTab'
+    : only('ctrlKey', 'shiftKey') && e.key === 'Tab' ? 'prevTab'
     : null;
   if (!action) return;
   e.preventDefault();
   window.api[action]();
 });
+
+// The tab strip (the agent's window has none).
+let shownTabs = null;
+function renderTabs(s) {
+  document.body.classList.toggle('tabs-on', !!s.tabs);
+  if (!s.tabs) return;
+  const key = JSON.stringify(s.tabs.map((t) => [t.id, t.title, t.active]));
+  if (key === shownTabs) return;
+  shownTabs = key;
+  $('#tablist').innerHTML = s.tabs
+    .map(
+      (t) => `<div class="tab${t.active ? ' active' : ''}" role="tab" aria-selected="${t.active}" data-id="${t.id}" title="${esc(t.title)}">` +
+        `<span class="title">${esc(t.title)}</span>` +
+        `<button type="button" class="close" title="Close tab (Ctrl+W)" aria-label="Close ${esc(t.title)}">×</button></div>`
+    )
+    .join('');
+}
 
 let shownMarks = null;
 function renderBar(s) {
@@ -69,28 +110,50 @@ function describe(v) {
   return parts.join(' · ');
 }
 
+const dlLine = (d) =>
+  d.state === 'done'
+    ? `<div class="dl ok">Saved: ${esc(d.file)}</div>`
+    : d.state === 'failed'
+      ? `<div class="dl err">Failed: ${esc(d.error)}</div>`
+      : `<div class="dl">Downloading… ${Math.round(d.progress * 100)} % (${d.size_mb} MB)</div>`;
+
+// Rewrites a part of the panel only when it changed, so a click is never lost
+// to a refresh while other downloads report progress.
+const shown = new Map();
+function setHtml(el, html) {
+  if (shown.get(el) === html) return false;
+  shown.set(el, html);
+  el.innerHTML = html;
+  return true;
+}
+
+let shownTab = null;
 function render(s) {
+  renderTabs(s);
   renderBar(s);
-  if (document.activeElement !== $('#url') && s.url && s.url !== 'about:blank') $('#url').value = s.url;
+  // A tab switch always shows that tab's address; otherwise the bar is left alone while you type in it.
+  if (s.tab !== shownTab || document.activeElement !== $('#url')) $('#url').value = s.url && s.url !== 'about:blank' ? s.url : '';
+  shownTab = s.tab;
+  // Downloads of videos not listed here: from other tabs, closed tabs or earlier pages.
+  const listed = new Set(s.videos.map((v) => v.id));
+  const others = s.downloads.filter((d) => !listed.has(d.video_id));
+  $('#others').hidden = !others.length;
+  setHtml(
+    $('#otherlist'),
+    others
+      .map((d) => `<div class="other" data-testid="download-${esc(d.id)}"><div class="name">${esc(d.file.split(/[\\/]/).pop())}</div>${dlLine(d)}</div>`)
+      .join('')
+  );
   if (!s.videos.length) {
-    $('#list').innerHTML = '<p class="empty">No video found yet. Start playing one on the page.</p>';
+    setHtml($('#list'), s.url ? '<p class="empty">No video found yet. Start playing one on the page.</p>' : '<p class="empty">Open a page that plays a video.</p>');
     return;
   }
   // Keep the picked qualities across re-renders.
   const chosen = {};
   document.querySelectorAll('select[data-q]').forEach((el) => (chosen[el.dataset.q] = el.value));
-  $('#list').innerHTML = s.videos
+  const changed = setHtml($('#list'), s.videos
     .map((v) => {
-      const dls = s.downloads.filter((d) => d.video_id === v.id);
-      const dlHtml = dls
-        .map((d) =>
-          d.state === 'done'
-            ? `<div class="dl ok">Saved: ${esc(d.file)}</div>`
-            : d.state === 'failed'
-              ? `<div class="dl err">Failed: ${esc(d.error)}</div>`
-              : `<div class="dl">Downloading… ${Math.round(d.progress * 100)} % (${d.size_mb} MB)</div>`
-        )
-        .join('');
+      const dlHtml = s.downloads.filter((d) => d.video_id === v.id).map(dlLine).join('');
       return `<div class="item" data-testid="video-${esc(v.id)}">
         <strong>${esc(v.page_title || 'Video')}</strong>
         <div class="meta">${esc(describe(v))}</div>
@@ -102,7 +165,8 @@ function render(s) {
         ${dlHtml}
       </div>`;
     })
-    .join('');
+    .join(''));
+  if (!changed) return;
   document.querySelectorAll('select[data-q]').forEach((el) => {
     if (chosen[el.dataset.q]) el.value = chosen[el.dataset.q];
   });

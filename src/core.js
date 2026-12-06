@@ -1,6 +1,8 @@
 // The core: watches every network response of the built-in browser, keeps the
-// list of videos it found, and downloads them. Both the MCP server (for agents)
-// and the window (for people) use this same object.
+// list of videos it found on each page (one page per tab; the agent has one),
+// and downloads them. Downloads belong to the core, not to a page: they keep
+// going when their tab is switched away or closed. Both the MCP server (for
+// agents) and the window (for people) use this same object.
 
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -13,6 +15,9 @@ import { downloadTracks, hlsParts } from './segments.js';
 // real Referer just before sending (Chromium refuses a cross-site Referer set
 // directly on the request).
 const REFERER_MARK = 'x-downloader-referer';
+// Marks the app's own requests (playlists, segments), so their responses are
+// never taken for a page's videos.
+const OWN_MARK = 'x-downloader-own';
 const PLAIN_EXT = /\.(mp4|m4v|webm|mov|mkv|ogv)$/i;
 
 function lowerHeaders(h = {}) {
@@ -60,29 +65,68 @@ function pickQuality(v, asked) {
 }
 
 export class Core extends EventEmitter {
+  // webContents: the first page (the agent's only one); the window adds a page
+  // per tab with addPage().
   constructor({ session, webContents, downloadDir }) {
     super();
     this.ses = session;
-    this.wc = webContents;
     this.downloadDir = downloadDir;
-    this.videos = new Map(); // id -> video
+    this.pages = new Map(); // webContents id -> { wc, seen, childUrls, generation }
+    this.active = null; // the page in front: gets responses no page claims (workers, other windows)
+    this.videos = new Map(); // id -> video (of every page; video.page tells which)
     this.downloads = new Map(); // id -> download
-    this.seen = new Set(); // URLs already handled
-    this.childUrls = new Set(); // variant/rendition playlists of a known master
     this.reqHeaders = new Map(); // request id -> request headers
-    this.pendingFiles = new Map(); // url -> download (plain files via downloadURL)
+    this.ownRequests = new Set(); // ids of the app's own requests
+    this.pendingFiles = new Map(); // url -> [download] (plain files via downloadURL)
     this.nextVideo = 1;
     this.nextDownload = 1;
+    if (webContents) this.addPage(webContents);
     this.attach();
+  }
+
+  // The first page, which the agent uses.
+  get wc() {
+    return this.pages.values().next().value?.wc ?? null;
+  }
+
+  addPage(wc) {
+    const page = { wc, seen: new Set(), childUrls: new Set(), generation: 0 };
+    this.pages.set(wc.id, page);
+    if (!this.active) this.active = page;
+    return page;
+  }
+
+  // A closed tab: its videos go, its downloads keep going.
+  removePage(wc) {
+    const page = this.pages.get(wc.id);
+    if (!page) return;
+    this.pages.delete(wc.id);
+    for (const [id, v] of this.videos) if (v.page === page) this.videos.delete(id);
+    if (this.active === page) this.active = this.pages.values().next().value ?? null;
+    this.emit('change');
+  }
+
+  setActive(wc) {
+    this.active = this.pages.get(wc.id) ?? this.active;
+  }
+
+  pageOf(wc) {
+    return (wc && this.pages.get(wc.id)) || this.active;
   }
 
   attach() {
     this.ses.webRequest.onBeforeSendHeaders((d, cb) => {
       const h = d.requestHeaders;
+      const own = h[OWN_MARK] !== undefined;
       const ref = h[REFERER_MARK];
-      if (ref === undefined) return cb({});
+      if (!own && ref === undefined) return cb({});
+      if (own) {
+        this.ownRequests.add(d.id);
+        if (this.ownRequests.size > 5000) this.ownRequests.delete(this.ownRequests.values().next().value);
+      }
+      delete h[OWN_MARK];
       delete h[REFERER_MARK];
-      h.Referer = ref;
+      if (ref !== undefined) h.Referer = ref;
       cb({ requestHeaders: h });
     });
     this.ses.webRequest.onSendHeaders((d) => {
@@ -92,53 +136,56 @@ export class Core extends EventEmitter {
     this.ses.webRequest.onResponseStarted((d) => {
       const req = this.reqHeaders.get(d.id) || {};
       this.reqHeaders.delete(d.id);
+      if (this.ownRequests.delete(d.id)) return;
       try {
-        this.inspect(d, req);
+        // A response belongs to the tab whose page made it.
+        const page = (d.webContentsId != null && this.pages.get(d.webContentsId)) || this.active;
+        if (page) this.inspect(page, d, req);
       } catch (e) {
         console.error('[detect]', e);
       }
     });
-    this.ses.on('will-download', (_e, item) => this.onWillDownload(item));
+    this.ses.on('will-download', (_e, item, wc) => this.onWillDownload(item, wc));
   }
 
-  // Called for every response the page gets. Decides if it is a video.
-  inspect(d, reqHeaders) {
-    if (d.statusCode >= 400 || this.seen.has(d.url) || this.childUrls.has(d.url)) return;
+  // Called for every response a page gets. Decides if it is a video.
+  inspect(page, d, reqHeaders) {
+    if (d.statusCode >= 400 || page.seen.has(d.url) || page.childUrls.has(d.url)) return;
     if (!/^https?:/.test(d.url)) return;
     const h = lowerHeaders(d.responseHeaders);
     const ct = (h['content-type'] || '').toLowerCase();
-    if (process.env.DOWNLOADER_DEBUG) console.error('[resp]', d.statusCode, d.resourceType, ct, d.url.slice(0, 120));
+    if (process.env.DOWNLOADER_DEBUG) console.error('[resp]', d.webContentsId, d.statusCode, d.resourceType, ct, d.url.slice(0, 120));
     const p = new URL(d.url).pathname.toLowerCase();
-    const referer = reqHeaders.Referer || reqHeaders.referer || this.wc.getURL();
+    const referer = reqHeaders.Referer || reqHeaders.referer || page.wc.getURL();
     const userAgent = reqHeaders['User-Agent'] || this.ses.getUserAgent();
 
     if (ct.includes('mpegurl') || p.endsWith('.m3u8')) {
-      this.seen.add(d.url);
-      this.handleHls(d.url, { referer, userAgent });
+      page.seen.add(d.url);
+      this.handleHls(page, d.url, { referer, userAgent });
       return;
     }
     if (ct.includes('dash+xml') || p.endsWith('.mpd')) {
-      this.seen.add(d.url);
-      this.handleDash(d.url, { referer, userAgent });
+      page.seen.add(d.url);
+      this.handleDash(page, d.url, { referer, userAgent });
       return;
     }
     // Plain files: what a <video> element (or a direct link) loads as one file.
     const isMediaRequest = d.resourceType === 'media' || d.resourceType === 'mainFrame' || d.resourceType === 'subFrame';
     const looksVideo = (ct.startsWith('video/') && !ct.includes('mp2t')) || (PLAIN_EXT.test(p) && !ct.startsWith('text/'));
     if (isMediaRequest && looksVideo) {
-      this.seen.add(d.url);
+      page.seen.add(d.url);
       let size = null;
       const range = h['content-range'];
       if (range && /\/(\d+)$/.test(range)) size = Number(range.match(/\/(\d+)$/)[1]);
       else if (d.statusCode === 200 && h['content-length']) size = Number(h['content-length']);
-      this.addVideo({ kind: 'file', url: d.url, mime: ct || null, size, referer, userAgent, canDownload: true });
+      this.addVideo(page, { kind: 'file', url: d.url, mime: ct || null, size, referer, userAgent, canDownload: true });
     }
   }
 
   // Requests made by the app itself, through the browser session: same cookies
   // and network stack as the page.
   async request(url, { referer, range } = {}) {
-    const headers = {};
+    const headers = { [OWN_MARK]: '1' };
     if (referer) headers[REFERER_MARK] = referer;
     if (range) headers.Range = `bytes=${range[0]}-${range[1]}`;
     const res = await this.ses.fetch(url, { credentials: 'include', headers, cache: 'no-store' });
@@ -172,7 +219,8 @@ export class Core extends EventEmitter {
     };
   }
 
-  async handleDash(url, ctx) {
+  async handleDash(page, url, ctx) {
+    const gen = page.generation;
     let mpd;
     try {
       mpd = parseMpd(await this.fetchText(url, ctx.referer), url);
@@ -190,7 +238,8 @@ export class Core extends EventEmitter {
         reps: mpd.video.length ? tracksOf(r) : [r],
       }))
     );
-    this.addVideo({
+    this.addVideo(page, {
+      gen,
       kind: 'dash',
       url,
       quality: qualities[0].label,
@@ -203,7 +252,8 @@ export class Core extends EventEmitter {
     });
   }
 
-  async handleHls(url, ctx) {
+  async handleHls(page, url, ctx) {
+    const gen = page.generation;
     let text;
     try {
       const res = await this.fetchText(url, ctx.referer);
@@ -214,12 +264,12 @@ export class Core extends EventEmitter {
     }
     const pl = parseM3u8(text, url);
     if (!pl) return;
-    if (this.childUrls.has(url)) return; // a master claimed it meanwhile
+    if (page.childUrls.has(url) || page.generation !== gen) return; // a master claimed it meanwhile, or the page changed
 
     if (pl.isMaster) {
       const children = [...pl.variants.map((v) => v.uri), ...pl.renditions.map((r) => r.uri)];
-      for (const c of children) this.childUrls.add(c);
-      for (const [id, v] of this.videos) if (this.childUrls.has(v.url)) this.videos.delete(id);
+      for (const c of children) page.childUrls.add(c);
+      for (const [id, v] of this.videos) if (v.page === page && page.childUrls.has(v.url)) this.videos.delete(id);
       const best = pl.variants[0];
       // Keys usually sit in the media playlist, so read the best one too.
       let protection = pl.protection;
@@ -240,7 +290,8 @@ export class Core extends EventEmitter {
           return { label: labelOf(height, v.bandwidth), height, bandwidth: v.bandwidth, streamUrl: v.uri, audioUrl: audioFor(v, pl.renditions)?.uri || null };
         })
       );
-      this.addVideo({
+      this.addVideo(page, {
+        gen,
         kind: 'hls',
         url,
         quality: qualities[0].label,
@@ -250,7 +301,8 @@ export class Core extends EventEmitter {
         ...ctx,
       });
     } else {
-      this.addVideo({
+      this.addVideo(page, {
+        gen,
         kind: 'hls',
         url,
         quality: null,
@@ -262,7 +314,9 @@ export class Core extends EventEmitter {
     }
   }
 
-  addVideo(v) {
+  addVideo(page, { gen = page.generation, ...v }) {
+    // Found for a page that has closed or moved on meanwhile.
+    if (this.pages.get(page.wc.id) !== page || gen !== page.generation) return null;
     const protection = v.protection || 'none';
     let canDownload = v.canDownload ?? true;
     let reason = v.reason || null;
@@ -276,8 +330,9 @@ export class Core extends EventEmitter {
     const id = `v${this.nextVideo++}`;
     const video = {
       id,
-      pageUrl: this.wc.getURL(),
-      pageTitle: this.wc.getTitle(),
+      page,
+      pageUrl: page.wc.getURL(),
+      pageTitle: page.wc.getTitle(),
       foundAt: new Date().toISOString(),
       ...v,
       protection,
@@ -289,16 +344,21 @@ export class Core extends EventEmitter {
     return video;
   }
 
-  // Forget the videos of the previous page when a new page opens.
-  reset() {
-    this.videos.clear();
-    this.seen.clear();
-    this.childUrls.clear();
+  // Forget the videos of the previous page when a tab opens a new page.
+  reset(wc) {
+    const page = this.pageOf(wc);
+    if (!page) return;
+    page.generation++;
+    page.seen.clear();
+    page.childUrls.clear();
+    for (const [id, v] of this.videos) if (v.page === page) this.videos.delete(id);
     this.emit('change');
   }
 
-  listVideos() {
-    return [...this.videos.values()];
+  // The videos of one page (default: the first page, the agent's).
+  listVideos(wc = this.wc) {
+    const page = this.pages.get(wc?.id);
+    return [...this.videos.values()].filter((v) => v.page === page);
   }
 
   download(videoId, { folder, quality } = {}) {
@@ -333,12 +393,16 @@ export class Core extends EventEmitter {
   }
 
   downloadFile(v, dl) {
-    this.pendingFiles.set(v.url, dl);
+    const queue = this.pendingFiles.get(v.url) ?? [];
+    queue.push(dl);
+    this.pendingFiles.set(v.url, queue);
     this.ses.downloadURL(v.url, { headers: { Referer: v.referer } });
   }
 
-  onWillDownload(item) {
-    const dl = this.pendingFiles.get(item.getURL());
+  onWillDownload(item, wc) {
+    const queue = this.pendingFiles.get(item.getURL());
+    const dl = queue?.shift();
+    if (queue && !queue.length) this.pendingFiles.delete(item.getURL());
     if (!dl) {
       // A download the page started by itself is never saved silently. A video
       // is listed like any found video, to download with a click or a tool call.
@@ -346,15 +410,15 @@ export class Core extends EventEmitter {
       const mime = item.getMimeType() || '';
       item.cancel();
       const isVideo = /^(video|audio)\//.test(mime) || PLAIN_EXT.test(new URL(url).pathname);
-      if (isVideo && !this.seen.has(url)) {
-        this.seen.add(url);
-        this.addVideo({ kind: 'file', url, mime: mime || null, size: item.getTotalBytes() || null, referer: this.wc.getURL(), canDownload: true, offeredByPage: true });
+      const page = this.pageOf(wc);
+      if (isVideo && page && !page.seen.has(url)) {
+        page.seen.add(url);
+        this.addVideo(page, { kind: 'file', url, mime: mime || null, size: item.getTotalBytes() || null, referer: page.wc.getURL(), canDownload: true, offeredByPage: true });
       } else if (!isVideo) {
         console.error('[safety] blocked a download the page started by itself:', url);
       }
       return;
     }
-    this.pendingFiles.delete(item.getURL());
     item.setSavePath(dl.file);
     item.on('updated', () => {
       dl.bytes = item.getReceivedBytes();

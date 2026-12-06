@@ -12,6 +12,8 @@ import { launch, pageSession, waitForPage, windowShot } from './gui.test.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shots = path.join(root, '.proof/2.8');
+// The page starts under the tab strip (36 px, task 2.10) and the address bar (48 px).
+const BAR = 36 + 48;
 
 const TITLE_A = 'Page A';
 const TITLE_B = 'Page B, with a long title that the bookmarks bar shortens to fit';
@@ -134,7 +136,7 @@ export async function run() {
     b = await buttons();
     let top = await viewTop();
     check(`no bookmarks yet: no bookmarks bar, the star is empty, the page starts at ${top.viewTop} px`, () =>
-      assert.ok(b.marks.length === 0 && !b.star && top.viewTop === 48 && top.panelTop === 48, JSON.stringify({ b, top }))
+      assert.ok(b.marks.length === 0 && !b.star && top.viewTop === BAR && top.panelTop === BAR, JSON.stringify({ b, top }))
     );
 
     await ui.click('#star');
@@ -147,7 +149,7 @@ export async function run() {
       assert.ok(b.star && b.marks[0] === B && label === TITLE_B && cut && saved().join() === B, JSON.stringify({ b, label, cut }))
     );
     check(`the page view moves down under the bookmarks bar (page starts at ${top.viewTop} px, the bar ends at ${top.panelTop} px)`, () =>
-      assert.ok(top.viewTop === 76 && top.panelTop === 76, JSON.stringify(top))
+      assert.ok(top.viewTop === BAR + 28 && top.panelTop === BAR + 28, JSON.stringify(top))
     );
     await windowShot(app, B, path.join(shots, 'bookmark-added.png'));
 
@@ -165,7 +167,7 @@ export async function run() {
     await until(() => document.querySelectorAll('.mark').length === 0 && document.querySelector('#star').getAttribute('aria-pressed') === 'false');
     top = await viewTop();
     check('the star again removes it: the bar is gone, bookmarks.json is empty, the page moves back up', () =>
-      assert.ok(saved().length === 0 && top.viewTop === 48, JSON.stringify(top))
+      assert.ok(saved().length === 0 && top.viewTop === BAR, JSON.stringify(top))
     );
     await windowShot(app, B, path.join(shots, 'bookmark-removed.png'));
 

@@ -11,5 +11,11 @@ contextBridge.exposeInMainWorld('api', {
   toggleBookmark: () => ipcRenderer.invoke('bookmark-toggle'),
   openBookmark: (url) => ipcRenderer.invoke('bookmark-open', url),
   removeBookmark: (url) => ipcRenderer.invoke('bookmark-remove', url),
+  newTab: () => ipcRenderer.invoke('newTab'),
+  closeTab: (id) => (id == null ? ipcRenderer.invoke('closeTab') : ipcRenderer.invoke('tab-close', id)),
+  selectTab: (id) => ipcRenderer.invoke('tab-select', id),
+  nextTab: () => ipcRenderer.invoke('nextTab'),
+  prevTab: () => ipcRenderer.invoke('prevTab'),
   onState: (cb) => ipcRenderer.on('state', (_e, s) => cb(s)),
+  onFocusAddress: (cb) => ipcRenderer.on('focus-address', () => cb()),
 });

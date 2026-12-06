@@ -13,6 +13,7 @@ import { Bookmarks, isWebUrl } from './bookmarks.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MCP = process.argv.includes('--mcp');
 const SHOW = !MCP || process.argv.includes('--show');
+const TABS = MCP ? 0 : 36; // the tab strip, above the address bar (the agent has one page, no strip)
 const TOPBAR = 48;
 const BOOKMARKS_BAR = 28; // shown under the top bar only when something is saved
 const PANEL = 360;
@@ -82,6 +83,17 @@ function publicDownload(d) {
   };
 }
 
+const normalizeUrl = (u) => (/^[a-z]+:/i.test(u) ? u : `https://${u}`);
+
+async function openPage(tab, url) {
+  try {
+    await tab.wc.loadURL(normalizeUrl(url));
+  } catch (e) {
+    // Aborted loads (e.g. a redirect) still leave a page open; real failures are reported.
+    if (!/ERR_ABORTED/.test(e.message)) throw e;
+  }
+}
+
 app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1280,
@@ -99,111 +111,187 @@ app.whenReady().then(async () => {
 
   const ses = session.fromPartition('persist:browser');
   lockDown(ses);
-  const view = new WebContentsView({
-    webPreferences: {
-      session: ses,
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      spellcheck: false,
-      backgroundThrottling: false,
-      autoplayPolicy: 'no-user-gesture-required',
-      // A hidden window stops painting, so the agent's browser renders offscreen.
-      offscreen: !SHOW,
-    },
-  });
-  // Last painted frame, for screenshots in offscreen mode.
-  let lastFrame = null;
-  if (!SHOW) {
-    view.webContents.setFrameRate(10);
-    view.webContents.on('paint', (_e, _dirty, image) => (lastFrame = image));
-  }
-  win.contentView.addChildView(view);
+  const core = new Core({ session: ses, downloadDir: process.env.DOWNLOADER_DIR || app.getPath('downloads') });
+
   // The person's bookmarks, in the window's profile folder. The agent (--mcp)
   // has none: its window shows no star and no bookmarks bar.
   const bookmarks = MCP ? null : new Bookmarks(path.join(app.getPath('userData'), 'bookmarks.json'));
-  const top = () => TOPBAR + (bookmarks?.list.length ? BOOKMARKS_BAR : 0);
-  const layout = () => {
+  const top = () => TABS + TOPBAR + (bookmarks?.list.length ? BOOKMARKS_BAR : 0);
+
+  // Tabs: one page view each, all on the same browser profile (cookies, logins).
+  // The agent (--mcp) has exactly one, and no tab strip.
+  const tabs = [];
+  let current = null;
+  let nextTab = 1;
+  const bounds = () => {
     const [w, h] = win.getContentSize();
-    view.setBounds({ x: 0, y: top(), width: Math.max(100, w - PANEL), height: Math.max(100, h - top()) });
+    return { x: 0, y: top(), width: Math.max(100, w - PANEL), height: Math.max(100, h - top()) };
   };
-  layout();
+  const layout = () => {
+    const b = bounds();
+    for (const t of tabs) t.view.setBounds(b);
+  };
   win.on('resize', layout);
-  if (MCP && !SHOW) view.webContents.setAudioMuted(true);
 
-  // Links that open a new window open in the same view instead.
-  view.webContents.setWindowOpenHandler(({ url }) => {
-    view.webContents.loadURL(url);
-    return { action: 'deny' };
+  const tabState = (t) => ({
+    id: t.id,
+    title: t.wc.getTitle() || t.wc.getURL() || 'New tab',
+    url: t.wc.getURL(),
+    loading: t.wc.isLoading(),
+    active: t === current,
   });
-
-  const core = new Core({
-    session: ses,
-    webContents: view.webContents,
-    downloadDir: process.env.DOWNLOADER_DIR || app.getPath('downloads'),
-  });
-
-  // A new top-level page starts a fresh list of videos.
-  view.webContents.on('did-start-navigation', (e) => {
-    if (e.isMainFrame && !e.isSameDocument) core.reset();
-  });
-
-  const history = view.webContents.navigationHistory;
-  const state = () => ({
-    url: view.webContents.getURL(),
-    title: view.webContents.getTitle(),
-    can_go_back: history.canGoBack(),
-    can_go_forward: history.canGoForward(),
-    can_reload: isWebUrl(view.webContents.getURL()) || view.webContents.getURL().startsWith('file:'),
-    bookmarks: bookmarks ? bookmarks.list : null,
-    bookmarked: !!bookmarks?.has(view.webContents.getURL()),
-    videos: core.listVideos().map(publicVideo),
-    downloads: core.listDownloads().map(publicDownload),
-  });
+  const state = () => {
+    const wc = current.wc;
+    const history = wc.navigationHistory;
+    return {
+      url: wc.getURL(),
+      title: wc.getTitle(),
+      can_go_back: history.canGoBack(),
+      can_go_forward: history.canGoForward(),
+      can_reload: isWebUrl(wc.getURL()) || wc.getURL().startsWith('file:'),
+      bookmarks: bookmarks ? bookmarks.list : null,
+      bookmarked: !!bookmarks?.has(wc.getURL()),
+      videos: core.listVideos(wc).map(publicVideo),
+      downloads: core.listDownloads().map(publicDownload),
+      tabs: MCP ? null : tabs.map(tabState),
+      tab: current.id,
+    };
+  };
   const push = () => {
-    if (!win.isDestroyed()) win.webContents.send('state', state());
+    if (!win.isDestroyed() && current) win.webContents.send('state', state());
   };
   core.on('change', push);
-  view.webContents.on('did-navigate', push);
-  view.webContents.on('did-navigate-in-page', push);
-  view.webContents.on('page-title-updated', push);
-  view.webContents.on('did-stop-loading', push);
 
-  // Back, forward and reload, from the buttons and from the keyboard:
-  // Alt+Left, Alt+Right, F5, Ctrl+R. With the focus in the page they are caught
-  // here, before the page sees them; in the window's own bar, by ui.js.
+  // Back, forward and reload act on the tab in front.
   const nav = {
-    back: () => history.canGoBack() && history.goBack(),
-    forward: () => history.canGoForward() && history.goForward(),
-    reload: () => view.webContents.getURL() && view.webContents.reload(),
+    back: () => current.wc.navigationHistory.canGoBack() && current.wc.navigationHistory.goBack(),
+    forward: () => current.wc.navigationHistory.canGoForward() && current.wc.navigationHistory.goForward(),
+    reload: () => current.wc.getURL() && current.wc.reload(),
+    newTab: () => newTab(),
+    closeTab: () => closeTab(current),
+    nextTab: () => selectTab(tabs[(tabs.indexOf(current) + 1) % tabs.length]),
+    prevTab: () => selectTab(tabs[(tabs.indexOf(current) - 1 + tabs.length) % tabs.length]),
   };
+  // The keyboard: Alt+Left, Alt+Right, F5, Ctrl+R; in the window also Ctrl+T,
+  // Ctrl+W, Ctrl+Tab and Ctrl+Shift+Tab. With the focus in a page they are
+  // caught here, before the page sees them; in the window's own bar, by ui.js.
   const shortcut = (e, input) => {
     if (input.type !== 'keyDown') return;
     const key = input.key;
-    const only = (mod) => ['alt', 'control', 'shift', 'meta'].every((m) => !!input[m] === (m === mod));
+    const only = (...mods) => ['alt', 'control', 'shift', 'meta'].every((m) => !!input[m] === mods.includes(m));
+    const lower = key.toLowerCase();
     const action =
       only('alt') && key === 'ArrowLeft' ? 'back'
       : only('alt') && key === 'ArrowRight' ? 'forward'
-      : (only(null) && key === 'F5') || (only('control') && key.toLowerCase() === 'r') ? 'reload'
+      : (only() && key === 'F5') || (only('control') && lower === 'r') ? 'reload'
+      : MCP ? null
+      : only('control') && lower === 't' ? 'newTab'
+      : only('control') && lower === 'w' ? 'closeTab'
+      : only('control') && key === 'Tab' ? 'nextTab'
+      : only('control', 'shift') && key === 'Tab' ? 'prevTab'
       : null;
     if (!action) return;
     e.preventDefault();
     nav[action]();
   };
-  view.webContents.on('before-input-event', shortcut);
 
-  const normalizeUrl = (u) => (/^[a-z]+:/i.test(u) ? u : `https://${u}`);
+  // Only the tab in front is shown.
+  function selectTab(tab) {
+    if (!tab || tab.wc.isDestroyed()) return;
+    current = tab;
+    for (const t of tabs) t.view.setVisible(t === tab);
+    core.setActive(tab.wc);
+    if (tab.wc.getURL()) tab.wc.focus();
+    push();
+  }
+
+  function createTab() {
+    const view = new WebContentsView({
+      webPreferences: {
+        session: ses,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        spellcheck: false,
+        backgroundThrottling: false,
+        autoplayPolicy: 'no-user-gesture-required',
+        // A hidden window stops painting, so the agent's browser renders offscreen.
+        offscreen: !SHOW,
+      },
+    });
+    const wc = view.webContents;
+    const tab = { id: nextTab++, view, wc, lastInput: 0 };
+    view.setVisible(false);
+    win.contentView.addChildView(view);
+    view.setBounds(bounds());
+    core.addPage(wc);
+    tabs.push(tab);
+    if (MCP && !SHOW) wc.setAudioMuted(true);
+
+    // A link or script that opens a new window: in the window, a new tab, but
+    // only for http(s) pages and only right after a click or key press in this
+    // page (no pop-up storms). The agent's single page opens it in place.
+    wc.on('input-event', (_e, input) => {
+      if (['mouseDown', 'keyDown', 'rawKeyDown'].includes(input.type)) tab.lastInput = Date.now();
+    });
+    wc.setWindowOpenHandler(({ url }) => {
+      if (MCP) wc.loadURL(url);
+      else if (isWebUrl(url) && Date.now() - tab.lastInput < 5000) {
+        tab.lastInput = 0;
+        openPage(newTab({ focusBar: false }), url).catch(() => {});
+      } else console.error('[safety] blocked a new window:', url.slice(0, 200));
+      return { action: 'deny' };
+    });
+
+    // A new top-level page starts a fresh list of videos for this tab.
+    wc.on('did-start-navigation', (e) => {
+      if (e.isMainFrame && !e.isSameDocument) core.reset(wc);
+    });
+    for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(ev, push);
+    wc.on('before-input-event', shortcut);
+    return tab;
+  }
+
+  // A new empty tab in front; the address bar takes the focus.
+  function newTab({ focusBar = true } = {}) {
+    const tab = createTab();
+    selectTab(tab);
+    if (focusBar && !win.isDestroyed()) {
+      win.webContents.focus();
+      win.webContents.send('focus-address');
+    }
+    return tab;
+  }
+
+  // Closing a tab never stops its downloads. The last tab leaves an empty one.
+  function closeTab(tab) {
+    const i = tabs.indexOf(tab);
+    if (i < 0) return;
+    tabs.splice(i, 1);
+    win.contentView.removeChildView(tab.view);
+    core.removePage(tab.wc);
+    tab.wc.close();
+    if (!tabs.length) newTab();
+    else if (tab === current) selectTab(tabs[Math.min(i, tabs.length - 1)]);
+    else push();
+  }
+
+  const first = createTab();
+  selectTab(first);
+  // Last painted frame of the agent's page, for screenshots in offscreen mode.
+  let lastFrame = null;
+  if (!SHOW) {
+    first.wc.setFrameRate(10);
+    first.wc.on('paint', (_e, _dirty, image) => (lastFrame = image));
+  }
+
   const api = {
     core,
-    view,
-    async openPage(url) {
-      try {
-        await view.webContents.loadURL(normalizeUrl(url));
-      } catch (e) {
-        // Aborted loads (e.g. a redirect) still leave a page open; real failures are reported.
-        if (!/ERR_ABORTED/.test(e.message)) throw e;
-      }
+    // The tab in front (the agent's only page).
+    get view() {
+      return current.view;
     },
+    openPage: (url) => openPage(current, url),
     // A normal, visible browser window on the same profile, so the user can log
     // in by hand; the login (cookies) is then used by the agent's browser.
     loginWindow: null,
@@ -228,10 +316,10 @@ app.whenReady().then(async () => {
           api.loginWindow = null;
           await ses.cookies.flushStore();
           // Reload the agent's page so it sees the new login.
-          if (view.webContents.getURL().startsWith('http')) view.webContents.reload();
+          if (current.wc.getURL().startsWith('http')) current.wc.reload();
         });
       }
-      api.loginWindow.loadURL(normalizeUrl(url || view.webContents.getURL() || 'about:blank')).catch(() => {});
+      api.loginWindow.loadURL(normalizeUrl(url || current.wc.getURL() || 'about:blank')).catch(() => {});
       api.loginWindow.show();
       api.loginWindow.focus();
       return { opened: 'login window' };
@@ -268,11 +356,20 @@ app.whenReady().then(async () => {
     }
   });
   ipcMain.handle('state', (e) => (fromUi(e) ? state() : null));
-  for (const action of ['back', 'forward', 'reload']) {
+  for (const action of ['back', 'forward', 'reload', 'newTab', 'closeTab', 'nextTab', 'prevTab']) {
     ipcMain.handle(action, (e) => {
-      if (fromUi(e)) nav[action]();
+      // The agent's window has one page: no tab actions there.
+      if (fromUi(e) && (!MCP || ['back', 'forward', 'reload'].includes(action))) nav[action]();
     });
   }
+  // The tab strip names tabs by their number; nothing else.
+  const tabById = (id) => tabs.find((t) => t.id === id);
+  ipcMain.handle('tab-select', (e, id) => {
+    if (fromUi(e)) selectTab(tabById(id));
+  });
+  ipcMain.handle('tab-close', (e, id) => {
+    if (fromUi(e) && !MCP && tabById(id)) closeTab(tabById(id));
+  });
   // The star saves the page that is open (never a URL the UI sends).
   const bookmarksChanged = () => {
     layout();
@@ -280,7 +377,7 @@ app.whenReady().then(async () => {
   };
   ipcMain.handle('bookmark-toggle', (e) => {
     if (!fromUi(e) || !bookmarks) return;
-    bookmarks.toggle(view.webContents.getURL(), view.webContents.getTitle());
+    bookmarks.toggle(current.wc.getURL(), current.wc.getTitle());
     bookmarksChanged();
   });
   // Only saved http(s) pages open from the bookmarks bar.

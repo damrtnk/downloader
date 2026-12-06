@@ -16,7 +16,7 @@ const userDownloads = path.join(os.homedir(), 'Downloads');
 const listDir = (d) => (fs.existsSync(d) ? fs.readdirSync(d) : []);
 
 // The app's process and every process it started.
-function processTree(rootPid) {
+export function processTree(rootPid) {
   const rows = execFileSync('ps', ['-eo', 'pid=,ppid=']).toString().trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number));
   const pids = new Set([rootPid]);
   let grew = true;

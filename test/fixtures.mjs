@@ -145,7 +145,8 @@ const TYPES = {
 // requireReferer: like a CDN that only serves its own customers' pages.
 // The login cookie's value is unique per server, so a test can search the
 // app's cookie database for it (it must not be there in plain text).
-export function serve(dir, { host = '127.0.0.1', requireReferer = null } = {}) {
+// slow: send video files at about 320 KB/s, so downloads take a few seconds.
+export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = false } = {}) {
   const loginCookie = `login-${crypto.randomBytes(12).toString('hex')}`;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -178,14 +179,25 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null } = {}) {
       const size = fs.statSync(file).size;
       const type = TYPES[path.extname(file)] || 'application/octet-stream';
       const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+      const stream = (opts) => {
+        const s = fs.createReadStream(file, { ...opts, highWaterMark: 32 * 1024 });
+        if (slow && /\.(mp4|ts|m4s)$/.test(file)) {
+          s.on('data', () => {
+            s.pause();
+            setTimeout(() => s.resume(), 100);
+          });
+        }
+        res.on('close', () => s.destroy());
+        s.pipe(res);
+      };
       if (m) {
         const start = m[1] ? Number(m[1]) : 0;
         const end = m[2] ? Number(m[2]) : size - 1;
         res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' });
-        fs.createReadStream(file, { start, end }).pipe(res);
+        stream({ start, end });
       } else {
         res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes' });
-        fs.createReadStream(file).pipe(res);
+        stream({});
       }
     }
   });
