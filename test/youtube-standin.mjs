@@ -225,6 +225,11 @@ __COVER__
 export function serveYoutube(dir) {
   const yt = path.join(dir, 'youtube');
   const requests = [];
+  // lastDelay: ms before the answer with the last segment, so a download stays
+  // running (and partly on disk) that long. Only the last one: the stand-in player
+  // keeps one segment ahead, and at 16x Chromium waits for more than that after a
+  // slow answer, so a slow answer in the middle can stall it for good.
+  const opts = { lastDelay: 0 };
   let port;
   const server = https.createServer({ key: fs.readFileSync(path.join(yt, 'key.pem')), cert: fs.readFileSync(path.join(yt, 'cert.pem')) }, (req, res) => {
     const url = new URL(req.url, 'https://x');
@@ -236,8 +241,9 @@ export function serveYoutube(dir) {
         let body = '';
         req.on('data', (c) => (body += c));
         req.on('end', () => {
-          const answer = umpAnswer(dir, JSON.parse(body || '{}'));
-          res.writeHead(200, { 'Content-Type': 'application/vnd.yt-ump', 'Content-Length': answer.length }).end(answer);
+          const ask = JSON.parse(body || '{}');
+          const answer = umpAnswer(dir, ask);
+          setTimeout(() => res.writeHead(200, { 'Content-Type': 'application/vnd.yt-ump', 'Content-Length': answer.length }).end(answer), ask.seg === SEGMENTS ? opts.lastDelay : 0);
         });
         return;
       }
@@ -289,6 +295,7 @@ export function serveYoutube(dir) {
         watchUrl: `https://${YT_HOST}:${port}/watch?v=${YT_ID}`,
         preroll: `https://${GV_HOST}:${port}/videoplayback?expire=1796608253&id=50f37b3b1f512c93&itag=22&source=youtube&susc=gvp&mime=video/mp4&dur=6.000`,
         requests,
+        slowLastAnswer: (ms) => (opts.lastDelay = ms),
         close: () => server.close(),
       });
     })

@@ -253,6 +253,9 @@ export async function run() {
 
     // ===== YouTube's stand-in, over MCP =====
     const yt = await serveYoutube(fixtures);
+    // The stand-in sends its 6 s video in three answers within about a second, so a
+    // download could be done before a pause or cancel reaches it; the last answer waits 4 s.
+    yt.slowLastAnswer(4000);
     try {
       agent = await connect({ DOWNLOADER_DIR: path.join(tmp, 'yt-downloads'), DOWNLOADER_PROFILE: path.join(tmp, 'yt-profile') }, YT_SWITCHES);
       call = agent.call;
@@ -273,17 +276,19 @@ export async function run() {
       const yplay = yd.state === 'done' ? probe(yd.file) : null;
       const status1 = (await call('download_status')).data.find((d) => d.id === y1.id);
       check(`YouTube: resume_download starts the capture over and says so ("${yd.note}"), ${yd.state}, ${yplay?.duration.toFixed(2)} s`, () =>
-        assert.ok(yd.state === 'done' && /started over/.test(yd.note || '') && Math.abs(yplay.duration - 6) <= 0.5 && status1?.state === 'done')
+        assert.ok(yd.state === 'done' && /started over/.test(yd.note || '') && Math.abs(yplay?.duration - 6) <= 0.5 && status1?.state === 'done', JSON.stringify(yd))
       );
       v = (await call('open_page', { url: yt.watchUrl, wait_seconds: 3 })).data.videos[0];
       const y2 = (await call('download_video', { video_id: v.id })).data;
       await until(async () => (await call('download_status', { download_id: y2.id })).data.progress > 0, 'the second YouTube download to move', 20000);
+      const yHad = partial(y2.file);
       const yc = (await call('cancel_download', { download_id: y2.id })).data;
+      if (yc?.state !== 'cancelled') console.log(`    cancel_download answered: ${JSON.stringify(yc)}`);
       // The files go once the capture has closed its hidden page (it first puts back the player's quality, up to 2 s).
       const t0 = Date.now();
       await until(() => !leftovers(y2.file).length, 'the cancelled YouTube files to go', 10000).catch(() => {});
       const gone = ((Date.now() - t0) / 1000).toFixed(1);
-      check(`YouTube: cancel_download makes it ${yc.state}; nothing left on disk after ${gone} s (${leftovers(y2.file).length})`, () => assert.ok(yc.state === 'cancelled' && !leftovers(y2.file).length));
+      check(`YouTube: cancel_download (${(yHad / 1024).toFixed(0)} KB of parts on disk) makes it ${yc.state}; nothing left on disk after ${gone} s (${leftovers(y2.file).length})`, () => assert.ok(yc.state === 'cancelled' && !leftovers(y2.file).length, `${yc?.state ?? yc}; left: ${leftovers(y2.file).join(', ')}`));
     } finally {
       await agent?.client.close().catch(() => {});
       agent = null;
@@ -326,7 +331,9 @@ export async function run() {
         await ui.evaluate((t) => window.api.setSettings({ theme: t }), theme);
         await ui.waitForFunction((dark) => matchMedia('(prefers-color-scheme: dark)').matches === dark, theme === 'dark');
         await sleep(300);
-        await ui.locator('#panel').screenshot({ path: path.join(shots, `${name}-${theme}.png`) });
+        // A page screenshot of the panel's box: an element screenshot first waits for the
+        // element to hold still over animation frames, which timed out once (30 s) in 5 runs.
+        await ui.screenshot({ path: path.join(shots, `${name}-${theme}.png`), clip: await ui.locator('#panel').boundingBox() });
       }
       await ui.evaluate(() => window.api.setSettings({ theme: 'system' }));
     };
