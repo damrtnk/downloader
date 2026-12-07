@@ -676,14 +676,25 @@ const TYPES = {
 // The login cookie's value is unique per server, so a test can search the
 // app's cookie database for it (it must not be there in plain text).
 // slow: send video files slowly, so downloads take a few seconds: true is about
-// 320 KB/s per connection, a number is the rate in bytes per second per connection.
+// 320 KB/s per connection, a number is the rate in bytes per second per connection,
+// a function (path) => rate | false picks it per file.
+// site.fault (2.25), set by a test: (url, req, hit) => null | { status } | { cut: bytes }:
+// answer with that status, or close the connection after that many bytes.
 export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = false } = {}) {
   const loginCookie = `login-${crypto.randomBytes(12).toString('hex')}`;
-  const hits = []; // every request: the Host header and the path
+  const hits = []; // every request: the Host header, the path, its Range, Sec-Fetch-Dest and time
+  const site = { loginCookie, hits, fault: null };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
-    hits.push({ host: req.headers.host || '', path: url.pathname });
+    const hit = { host: req.headers.host || '', path: url.pathname, range: req.headers.range || null, dest: req.headers['sec-fetch-dest'] || '', at: Date.now() };
+    hits.push(hit);
     if (hits.length > 20000) hits.shift();
+    const fault = site.fault?.(url, req, hit) || null;
+    if (fault?.status) {
+      hit.fault = `status ${fault.status}`;
+      res.writeHead(fault.status, { 'Content-Type': 'text/plain' }).end('fault');
+      return;
+    }
     // A pretend login: visiting /login sets a cookie that lasts an hour.
     if (url.pathname === '/login') {
       res.writeHead(200, { 'Set-Cookie': `member=${loginCookie}; Max-Age=3600; Path=/; HttpOnly`, 'Content-Type': 'text/html' });
@@ -733,14 +744,26 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = f
       const stream = (opts) => {
         const chunk = 16 * 1024;
         const s = fs.createReadStream(file, { ...opts, highWaterMark: chunk });
-        if (slow && /\.(mp4|ts|m4s)$/.test(file)) {
-          const rate = slow === true ? 320 * 1024 : slow;
+        const rate = typeof slow === 'function' ? slow(url.pathname) : slow === true ? 320 * 1024 : slow;
+        if (rate && /\.(mp4|ts|m4s)$/.test(file)) {
           s.on('data', () => {
             s.pause();
             setTimeout(() => s.resume(), (1000 * chunk) / rate);
           });
         }
         res.on('close', () => s.destroy());
+        if (fault?.cut != null) {
+          // A dropped connection: after `cut` bytes the socket just closes.
+          hit.fault = `cut after ${fault.cut} bytes`;
+          let sent = 0;
+          s.on('data', (b) => {
+            sent += b.length;
+            if (sent >= fault.cut) {
+              s.destroy();
+              res.destroy();
+            }
+          });
+        }
         s.pipe(res);
       };
       // Facebook style: the range in the query, answered with 200 and just those bytes.
@@ -762,5 +785,7 @@ export function serve(dir, { host = '127.0.0.1', requireReferer = null, slow = f
       }
     }
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://${host}:${server.address().port}/`, loginCookie, hits, close: () => server.close() })));
+  return new Promise((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve(Object.assign(site, { url: `http://${host}:${server.address().port}/`, close: () => (server.closeAllConnections?.(), server.close()) })))
+  );
 }

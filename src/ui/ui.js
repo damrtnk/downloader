@@ -144,13 +144,18 @@ function dlLine(d) {
   }
 }
 
-// The buttons on a download's line, wherever it shows.
-document.addEventListener('click', (e) => {
+// The buttons on a download's line, wherever it shows. They act on the mouse
+// press: progress redraws the line several times a second, and a button
+// replaced between press and release would get no click. The keyboard
+// (Enter, Space on a focused button) gives a click with no mouse press.
+const control = (e) => {
   const b = e.target.closest('button[data-dl]');
-  if (!b) return;
-  e.stopPropagation();
+  if (!b || (e.type === 'mousedown' && e.button !== 0) || (e.type === 'click' && e.detail !== 0)) return;
+  e.preventDefault();
   window.api.controlDownload(b.dataset.dl, b.dataset.ctl);
-});
+};
+document.addEventListener('mousedown', control);
+document.addEventListener('click', control);
 
 // Rewrites a part of the panel only when it changed, so a click is never lost
 // to a refresh while other downloads report progress.

@@ -1,4 +1,4 @@
-// npm test: the address bar's decision and the offers rules, the agent path (MCP), then the window path, then YouTube's stand-in, then the ad blocker, then Settings, then the video cards, then History.
+// npm test: the address bar's decision and the offers rules, the agent path (MCP), then the window path, then YouTube's stand-in, then the ad blocker, then Settings, then the video cards, then History, then pause, resume and cancel.
 import { run as address } from './address.test.mjs';
 import { run as offers } from './offers.test.mjs';
 import { run as mcp } from './mcp.test.mjs';
@@ -12,12 +12,13 @@ import { run as adblock } from './adblock.test.mjs';
 import { run as settings } from './settings.test.mjs';
 import { run as cards } from './cards.test.mjs';
 import { run as history } from './history.test.mjs';
+import { run as control } from './control.test.mjs';
 import { BUILT_APP } from './fixtures.mjs';
 
 console.log(`Testing ${BUILT_APP ?? 'the app from the source'}`);
 
 let total = 0;
-for (const [name, run] of [['Address bar (no app)', address], ['Ads, labels, HLS variants and signed parts (no app)', offers], ['MCP (agent)', mcp], ['Log in (agent + person)', login], ['Safety', safety], ['Window (person)', gui], ['Window: back, forward, bookmarks', nav], ['Window: tabs, several downloads', tabs], ['YouTube, stand-in (reader, agent + window)', youtube], ['Ad blocker (agent + window)', adblock], ['Settings and appearance (window + agent)', settings], ['Video cards, rename, bottom bar (window + agent)', cards], ['History: downloads, pages, searches, suggestions (window + agent)', history]]) {
+for (const [name, run] of [['Address bar (no app)', address], ['Ads, labels, HLS variants and signed parts (no app)', offers], ['MCP (agent)', mcp], ['Log in (agent + person)', login], ['Safety', safety], ['Window (person)', gui], ['Window: back, forward, bookmarks', nav], ['Window: tabs, several downloads', tabs], ['YouTube, stand-in (reader, agent + window)', youtube], ['Ad blocker (agent + window)', adblock], ['Settings and appearance (window + agent)', settings], ['Video cards, rename, bottom bar (window + agent)', cards], ['History: downloads, pages, searches, suggestions (window + agent)', history], ['Pause, resume, cancel and retry (agent + window, YouTube stand-in)', control]]) {
   console.log(`\n${name}`);
   try {
     total += (await run()).length;

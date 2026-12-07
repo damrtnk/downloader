@@ -229,7 +229,7 @@ export function serveYoutube(dir) {
   const server = https.createServer({ key: fs.readFileSync(path.join(yt, 'key.pem')), cert: fs.readFileSync(path.join(yt, 'cert.pem')) }, (req, res) => {
     const url = new URL(req.url, 'https://x');
     const host = String(req.headers.host || '').split(':')[0];
-    requests.push({ method: req.method, host, path: url.pathname, query: url.search, dest: req.headers['sec-fetch-dest'] || '' });
+    requests.push({ method: req.method, host, path: url.pathname, query: url.search, dest: req.headers['sec-fetch-dest'] || '', at: Date.now() });
     if (host === GV_HOST && url.pathname === '/videoplayback') {
       res.setHeader('Access-Control-Allow-Origin', '*');
       if (req.method === 'POST') {
