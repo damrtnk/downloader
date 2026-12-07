@@ -461,7 +461,8 @@ Before the reload after asking for a quality, 1080p failed in 2 of 4 runs (stuck
 - Trap: `settings-set` in main.js passes only known keys; the new `pages` and `searches` switches looked like they worked in the UI but were never saved until added there.
 - Test traps: `launch()` found the UI as "the first `file:` page"; with the suggestions view there are two, so it now looks for `/ui/index.html` (also in settings.test.mjs). Playwright puts its light color scheme on the suggestions view too (`emulateMedia({ colorScheme: null })` on it). The suggestions screenshot overlays the view's own capture at its bounds.
 - "Clear" asks in the panel (a sheet over it with Cancel / Clear), never a system dialog, so the tests click it.
-- Tests: `test/history.test.mjs` (24 checks). `npm test`: TOTAL checks (245 before); `npm run test:dist`: DISTTOTAL. Sizes: SIZES.
+- Tests: `test/history.test.mjs` (24 checks). `npm test`: 269 checks (245 before); `npm run test:dist`: 271. Sizes unchanged: AppImage 145.4 MB, .deb 123.7 MB.
+- Test trap: going to a page that is already open again sometimes listed fewer videos within 15 s under the full suite's load (the same steps passed alone); the history test now waits for a Download button there, not for an exact count.
 
 ## Ideas
 
