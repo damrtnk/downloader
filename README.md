@@ -61,36 +61,60 @@ A site that won't play, or says to turn off your ad blocker: click the shield in
 
 ## Use it from an agent
 
-The app is also an MCP server. Your agent opens a page, sees the videos, and downloads the one you want. The window stays hidden.
+Your agent opens a page, sees the videos, and downloads the one you want. The window stays hidden. It works in any agent that runs local tools: over MCP, or as a plain command.
 
-Claude Code:
+The easy way: open Settings in the app, go to "Use from an agent", pick your agent and copy its line. The path to the app is already filled in.
+
+By hand: below, `downloader` is the app's command, as the .deb installs it. Anywhere else, use the app's full path:
+
+- Linux, AppImage: `/path/to/downloader-linux-x64.AppImage`
+- Windows: `"C:\Users\<you>\AppData\Local\Programs\downloader\Downloader.exe"`
+- macOS: `/Applications/Downloader.app/Contents/MacOS/Downloader`
 
 ```sh
-# Linux, .deb
-claude mcp add downloader -- downloader --mcp
+# Claude Code
+claude mcp add --scope user downloader -- downloader --mcp
 
-# Linux, AppImage
-claude mcp add downloader -- /path/to/downloader-linux-x64.AppImage --mcp
+# Codex, and the ChatGPT desktop app (it reads the same ~/.codex/config.toml)
+codex mcp add downloader -- downloader --mcp
 
-# Windows
-claude mcp add downloader -- "C:\Users\<you>\AppData\Local\Programs\downloader\Downloader.exe" --mcp
+# Gemini CLI
+gemini mcp add -s user downloader downloader -- --mcp
 
-# macOS
-claude mcp add downloader -- /Applications/Downloader.app/Contents/MacOS/Downloader --mcp
+# OpenCode
+opencode mcp add downloader --global -- downloader --mcp
+
+# Pi
+pi mcp add downloader -- downloader --mcp
+
+# Hermes
+hermes mcp add downloader --command downloader --args --mcp
 ```
 
-Any other MCP client: run the app with `--mcp`, it talks over stdin and stdout. Add `--show` to watch what the agent does.
+Claude Desktop (`claude_desktop_config.json`, then restart Claude), Cursor (`~/.cursor/mcp.json`) and most other MCP clients take this JSON:
 
 ```json
 { "mcpServers": { "downloader": { "command": "downloader", "args": ["--mcp"] } } }
 ```
 
+Codex's own file, `~/.codex/config.toml`, if you'd rather edit it:
+
+```toml
+[mcp_servers.downloader]
+command = "downloader"
+args = ["--mcp"]
+```
+
+ChatGPT on the web (chatgpt.com) can't use apps on your computer. Use the ChatGPT desktop app or Codex.
+
+Add `--show` after `--mcp` to watch what the agent does.
+
 Tools:
 
-- `open_page`: open a page and list the videos found on it
+- `open_page`: open a page and list the videos found on it, main one first
 - `list_videos`: list them again, for players that load late
-- `download_video`: download one, at the default quality or the one you pick, with the file name and folder you give if you like
-- `download_status`: follow a download
+- `download_video`: download one, at the default quality or the one you pick, with the file name and folder you give if you like. Or give it just a page address: it takes that page's main video.
+- `download_status`: follow a download. No call waits more than 50 seconds, so agents that give up on a tool after a minute (Codex, Pi) never do.
 - `pause_download`, `resume_download`, `cancel_download`: pause one and go on later (also after a restart), retry a failed one, or stop it and delete what it fetched
 - `list_downloads`: past downloads, yours and the agent's, newest first, with their paths
 - `screenshot`, `click`: see the page, press play, close a cookie banner
@@ -98,6 +122,19 @@ Tools:
 - `set_ad_blocking`: turn the ad blocker off for a site that won't play with it, or back on
 
 Then ask, for example: "Download the video on https://example.com/watch/123".
+
+### Without MCP
+
+Some agents do better with a plain command than with tools. The same app is one:
+
+```sh
+downloader get https://example.com/watch/123 --json
+downloader list https://example.com/watch/123 --json
+```
+
+`get` saves the page's main video and prints one JSON line with the file's path. `list` prints the videos on the page. Options: `--quality 720p`, `--name "File name"`, `--dir <folder>`, `--video <url from list>`. Exit codes: 0 done, 1 download failed, 2 bad arguments, 3 no video to download, 4 the page didn't open. `downloader help` has the rest. On Windows, in PowerShell: `& "C:\...\Downloader.exe" get <page-url> --json`.
+
+A skill tells your agent all of this: [`skills/downloader/SKILL.md`](skills/downloader/SKILL.md). Claude Code: copy the `downloader` folder into `~/.claude/skills/`. Pi and other agents that read the shared Agent Skills folder: into `~/.agents/skills/`. Or for most agents at once: `npx skills add damrtnk/downloader`.
 
 ## What it won't do
 
@@ -120,6 +157,7 @@ cd downloader
 npm install
 npm start              # the window
 bin/downloader-mcp     # the MCP server
+bin/downloader get <page-url> --json   # the command line
 npm test               # tests against a local test site
 npm run dist           # installers for this system, into dist/
 ```
