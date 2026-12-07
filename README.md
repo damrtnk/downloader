@@ -45,7 +45,9 @@ If nothing shows up, press play on the page. Some players load the video only th
 
 Open more pages in tabs (Ctrl+T). Up to 3 downloads run at once, the rest wait their turn, and they keep going when you close their tab. The star saves a page to the bar under the address.
 
-At the bottom of the panel, the folder button opens your download folder and the trash button clears the list (the files stay). The gear opens Settings: light or dark look (or the system's), the download folder, the default quality (Highest, 1080p, 720p or 480p; the next lower one when a video doesn't have it), how many downloads run at once, a notification when one is done, ad blocking for new sites, and whether to keep a download history. An agent uses the same settings: it saves to the same folder at the same quality.
+At the bottom of the panel, the folder button opens your download folder and the trash button clears the list (the files stay). The gear opens Settings: light or dark look (or the system's), the download folder, the default quality (Highest, 1080p, 720p or 480p; the next lower one when a video doesn't have it), how many downloads run at once, a notification when one is done, ad blocking for new sites, and what History keeps. An agent uses the same settings: it saves to the same folder at the same quality.
+
+The clock opens History. Downloads lists everything you and your agent downloaded, newest first. Click one to play it, or show it in its folder. A file you deleted or moved shows as missing. Pages lists the pages you opened and the searches you typed, by day; search it, click one to open it again, or clear the last hour, the last day or all of it. The address bar suggests from it as you type. Each list has its own switch in Settings. It all stays on your computer, and an agent's browsing is never added.
 
 To log in somewhere, just log in on the page. The login is remembered, stored encrypted with your system's key store.
 
@@ -87,6 +89,7 @@ Tools:
 - `list_videos`: list them again, for players that load late
 - `download_video`: download one, at the default quality or the one you pick, with the file name and folder you give if you like
 - `download_status`: follow a download
+- `list_downloads`: past downloads, yours and the agent's, newest first, with their paths
 - `screenshot`, `click`: see the page, press play, close a cookie banner
 - `show_window`, `window_status`: a visible window for what only you can do, like a login or a captcha. The login is kept.
 - `set_ad_blocking`: turn the ad blocker off for a site that won't play with it, or back on
