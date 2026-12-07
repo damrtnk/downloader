@@ -279,8 +279,11 @@ export async function run() {
       const y2 = (await call('download_video', { video_id: v.id })).data;
       await until(async () => (await call('download_status', { download_id: y2.id })).data.progress > 0, 'the second YouTube download to move', 20000);
       const yc = (await call('cancel_download', { download_id: y2.id })).data;
-      await sleep(1500);
-      check(`YouTube: cancel_download makes it ${yc.state}; nothing left on disk (${leftovers(y2.file).length})`, () => assert.ok(yc.state === 'cancelled' && !leftovers(y2.file).length));
+      // The files go once the capture has closed its hidden page (it first puts back the player's quality, up to 2 s).
+      const t0 = Date.now();
+      await until(() => !leftovers(y2.file).length, 'the cancelled YouTube files to go', 10000).catch(() => {});
+      const gone = ((Date.now() - t0) / 1000).toFixed(1);
+      check(`YouTube: cancel_download makes it ${yc.state}; nothing left on disk after ${gone} s (${leftovers(y2.file).length})`, () => assert.ok(yc.state === 'cancelled' && !leftovers(y2.file).length));
     } finally {
       await agent?.client.close().catch(() => {});
       agent = null;
