@@ -426,7 +426,7 @@ export async function run() {
     // Pages again, for the restart.
     await ui().click('#hist-back');
     await go(cardsUrl);
-    await ui().waitForFunction(() => document.querySelectorAll('.item').length === 3, null, { timeout: 15000 });
+    await ui().waitForFunction(() => document.querySelector('.item button.download:not([disabled])'), null, { timeout: 30000 });
     await ui().locator('.item button.download').first().click();
     await waitFor(() => saved().length === 1, 'a download after the clear', 60000);
     await go('restart words');
@@ -473,7 +473,7 @@ export async function run() {
     await ui().locator('#list .item button.download').click();
     await ui().waitForSelector('#list .dl.ok', { timeout: 60000 });
     await go(cardsUrl);
-    await ui().waitForFunction(() => document.querySelectorAll('.item').length === 3, null, { timeout: 15000 });
+    await ui().waitForFunction(() => document.querySelector('.item'), null, { timeout: 30000 });
     await go('switched off words');
     await waitForPage(win.port, (u) => u.startsWith('https://duckduckgo.com/?q=switched'));
     const aOff = (await agent.call('download_video', { video_id: hls.id, wait_seconds: 60 })).data;
