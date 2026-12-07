@@ -643,7 +643,7 @@ app.whenReady().then(async () => {
   // in the system's dialog through the same path (settings-pick-folder).
   ipcMain.handle('settings-set', (e, patch) => {
     if (!fromUi(e) || !patch || typeof patch !== 'object') return null;
-    const allowed = Object.fromEntries(Object.entries(patch).filter(([k]) => ['theme', 'quality', 'parallel', 'notify', 'adblock', 'history', 'folder'].includes(k)));
+    const allowed = Object.fromEntries(Object.entries(patch).filter(([k]) => ['theme', 'quality', 'parallel', 'notify', 'adblock', 'history', 'pages', 'searches', 'folder'].includes(k)));
     if (settings.envDir) delete allowed.folder; // DOWNLOADER_DIR wins for this run
     settings.set(allowed);
     return settings.public();

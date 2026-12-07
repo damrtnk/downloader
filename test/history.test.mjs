@@ -424,6 +424,7 @@ export async function run() {
     await shot('history-empty-dark.png', site.url);
 
     // Pages again, for the restart.
+    await ui().click('#hist-back');
     await go(cardsUrl);
     await ui().waitForFunction(() => document.querySelectorAll('.item').length === 3, null, { timeout: 15000 });
     await ui().locator('.item button.download').first().click();
