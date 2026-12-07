@@ -55,6 +55,8 @@ To log in somewhere, just log in on the page. The login is remembered, stored en
 
 On by default. It blocks ad scripts, ad pictures and ad videos, and hides the empty ad boxes. It is [Ghostery's ad blocker](https://github.com/ghostery/adblocker) with the lists uBlock Origin uses for ads: EasyList, Peter Lowe's list and uBlock Origin's own filters. The lists ship inside the app and update with each release; the app never downloads them.
 
+It also stops pop-up and pop-under ads: a page opens a new tab only when you click a link that goes there (or Ctrl+click or middle-click one). When it stops one, the address bar says "Pop-up blocked", with "Open it" and "Always allow on this site".
+
 A site that won't play, or says to turn off your ad blocker: click the shield in the address bar. Ads are allowed on that site from then on, also after a restart, and the page reloads. Click it again to block them again. An agent does the same with `set_ad_blocking`. To start with ads allowed everywhere, turn off "Block ads on new sites" in Settings; the shield still blocks them on one site.
 
 ## Use it from an agent
