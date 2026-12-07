@@ -35,6 +35,12 @@
       --icon: #222222;
       --icon-off: #bbbbbb;
       --thumb: #e9e9ec;
+      --badge: #ececef;
+      --badge-text: #45454d;
+      --danger: #b42318;
+      --danger-hover: #9a1d13;
+      --danger-text: #ffffff;
+      --shade: rgba(20, 20, 24, .28);
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -63,6 +69,12 @@
         --icon: #d4d4d8;
         --icon-off: #55555d;
         --thumb: #1c1c20;
+        --badge: #3a3a41;
+        --badge-text: #d4d4d8;
+        --danger: #f87171;
+        --danger-hover: #fb8b8b;
+        --danger-text: #1a0b0b;
+        --shade: rgba(0, 0, 0, .5);
       }
     }
     * { box-sizing: border-box; }
@@ -170,8 +182,8 @@
     button.soft { background: var(--soft); color: var(--text); }
     button.soft:hover:not(:disabled) { background: var(--soft-hover); }
     button.soft:disabled { background: var(--soft); color: var(--icon-off); }
-    #settings-back { display: flex; align-items: center; gap: 4px; padding: 0 12px 0 8px; }
-    #settings-back svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    button.back { display: flex; align-items: center; gap: 4px; padding: 0 12px 0 8px; }
+    button.back svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     .card { background: var(--card); border: 1px solid var(--card-line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
     .card h3 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
     .field + .field { margin-top: 14px; }
@@ -198,6 +210,66 @@
     .switch input:checked::after { left: 18px; }
     .switch input:focus-visible, .seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
     .shared { color: var(--faint); font-size: 12px; line-height: 1.4; margin: 4px 2px 8px; }
+
+    /* History: a view in the panel with two lists, Downloads and Pages. */
+    .seg.two { grid-template-columns: 1fr 1fr; margin-bottom: 12px; }
+    .seg button[aria-selected="true"] { background: var(--seg-on); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .18); }
+    .hist-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin: 0 0 10px; }
+    .count { color: var(--muted); font-size: 12px; }
+    button.small { height: 28px; padding: 0 10px; font-size: 12px; }
+    .hist-off { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--soft); color: var(--muted); font-size: 12px; line-height: 1.4; }
+    .hist-off button { height: 24px; padding: 0 8px; margin-left: auto; font-size: 12px; flex: none; }
+    .hempty { color: var(--faint); text-align: center; padding: 28px 8px; font-size: 13px; line-height: 1.5; }
+    .hempty svg { display: block; margin: 0 auto 8px; width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+    /* A past download: the card's thumbnail, name, details; click opens the file. */
+    .hent { display: flex; align-items: center; gap: 4px; background: var(--card); border: 1px solid var(--card-line); border-radius: 10px; padding: 8px 6px 8px 8px; margin-bottom: 8px; }
+    .hmain { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: center; cursor: pointer; border-radius: 6px; outline: none; }
+    .hmain:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    .hent:not(.missing) .hmain:hover .name { text-decoration: underline; text-underline-offset: 2px; }
+    .thumb.sm { width: 96px; height: 54px; }
+    .thumb.sm .ph svg { width: 20px; height: 20px; }
+    .thumb.sm .len { right: 3px; bottom: 3px; padding: 1px 4px; font-size: 10px; line-height: 13px; }
+    .hent .name { font-size: 13px; -webkit-line-clamp: 2; }
+    .hent .meta { margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .by { display: inline-block; padding: 0 5px; border-radius: 4px; background: var(--badge); color: var(--badge-text); font-size: 11px; font-weight: 600; line-height: 16px; }
+    .hent.missing .thumb { opacity: .45; filter: grayscale(1); }
+    .hent.missing .hmain { cursor: default; }
+    .hent.missing .name { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+    .miss { color: var(--err); font-weight: 600; }
+    .hact { flex: none; display: flex; flex-direction: column; gap: 2px; }
+    .hact button.icon { width: 28px; height: 26px; color: var(--muted); }
+    .hact button.icon:hover:not(:disabled) { color: var(--text); }
+    .hact button.icon svg { width: 16px; height: 16px; }
+    /* Pages and searches: a search box, then a card per day. */
+    .filter { position: relative; margin-bottom: 10px; }
+    .filter svg { position: absolute; left: 9px; top: 8px; width: 16px; height: 16px; fill: none; stroke: var(--faint); stroke-width: 2; stroke-linecap: round; }
+    .filter input { width: 100%; height: 32px; padding: 0 10px 0 32px; border: 1px solid var(--input-line); border-radius: 8px; font: inherit; font-size: 13px; color: var(--text); background: var(--input); }
+    .filter input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
+    .clear-choices { display: flex; gap: 4px; }
+    .day { font-size: 12px; font-weight: 600; color: var(--muted); margin: 14px 2px 6px; }
+    .day:first-child { margin-top: 0; }
+    .pcard { background: var(--card); border: 1px solid var(--card-line); border-radius: 10px; padding: 3px; }
+    .prow { display: flex; align-items: center; gap: 9px; height: 46px; padding: 0 4px 0 8px; border-radius: 7px; cursor: pointer; }
+    .prow:hover { background: var(--hover); }
+    .prow .ic { flex: none; width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; background: var(--badge); color: var(--badge-text); font-size: 11px; font-weight: 700; }
+    .prow .ic svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .prow .txt { flex: 1; min-width: 0; }
+    .prow .t, .prow .u { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .prow .t { font-size: 13px; }
+    .prow .u { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+    .prow .time { flex: none; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+    .prow .x { flex: none; width: 24px; height: 24px; padding: 0; border-radius: 5px; background: none; color: var(--faint); font-size: 16px; line-height: 1; visibility: hidden; }
+    .prow:hover .x, .prow .x:focus-visible { visibility: visible; }
+    .prow .x:hover { background: var(--soft-hover); color: var(--text); }
+    .more-note { color: var(--faint); font-size: 12px; text-align: center; margin: 10px 0 2px; }
+    /* "Clear" asks first, in the panel (not a system dialog). */
+    #confirm { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-end; padding: 12px; background: var(--shade); }
+    #confirm .sheet { width: 100%; background: var(--card); border: 1px solid var(--card-line); border-radius: 12px; padding: 16px; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
+    #confirm h3 { font-size: 15px; margin: 0 0 6px; }
+    #confirm p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+    #confirm .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    button.danger { background: var(--danger); color: var(--danger-text); font-weight: 600; }
+    button.danger:hover { background: var(--danger-hover); }
   </style>
 </head>
 <body>
@@ -225,7 +297,7 @@
       </section>
       <section id="settings" hidden>
         <header class="view-head">
-          <button type="button" class="soft" id="settings-back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>Back</button>
+          <button type="button" class="soft back" id="settings-back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>Back</button>
           <h1>Settings</h1>
         </header>
         <div class="card" id="card-appearance">
@@ -262,17 +334,55 @@
         </div>
         <div class="card" id="card-history">
           <h3>History</h3>
-          <label class="switch"><span class="text">Keep a list of finished downloads<small>Stays on this computer.</small></span><input type="checkbox" id="history"></label>
+          <label class="switch"><span class="text">Keep a list of finished downloads<small>Yours and the agent's. Stays on this computer.</small></span><input type="checkbox" id="history"></label>
+          <label class="switch"><span class="text">Remember pages I visit<small>The agent's browsing is never added.</small></span><input type="checkbox" id="pages"></label>
+          <label class="switch"><span class="text">Remember my searches<small>For suggestions in the address bar.</small></span><input type="checkbox" id="searches"></label>
         </div>
         <p class="shared">These settings are shared with the agent (MCP): it saves to the same folder and picks the same quality.</p>
+      </section>
+      <section id="hist" hidden>
+        <header class="view-head">
+          <button type="button" class="soft back" id="hist-back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>Back</button>
+          <h1>History</h1>
+        </header>
+        <div class="seg two" id="hist-tabs" role="tablist" aria-label="History">
+          <button type="button" role="tab" data-tab="downloads" aria-selected="true">Downloads</button>
+          <button type="button" role="tab" data-tab="pages" aria-selected="false">Pages</button>
+        </div>
+        <div id="hist-downloads">
+          <p class="hist-off" id="dl-off" hidden><span>History is off: new downloads aren't added.</span><button type="button" class="soft" data-settings>Settings</button></p>
+          <div class="hist-bar"><span class="count" id="dl-count"></span><button type="button" class="soft small" id="dl-clear" disabled>Clear all</button></div>
+          <div id="dl-list"></div>
+        </div>
+        <div id="hist-pages" hidden>
+          <div class="filter"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg><input id="pg-filter" type="search" placeholder="Search pages and searches" autocomplete="off" spellcheck="false" aria-label="Search pages and searches"></div>
+          <p class="hist-off" id="pg-off" hidden><span></span><button type="button" class="soft" data-settings>Settings</button></p>
+          <div class="hist-bar">
+            <span class="count" id="pg-count"></span>
+            <div class="clear-choices" id="pg-clear" role="group" aria-label="Clear">
+              <button type="button" class="soft small" data-span="hour" title="Clear the last hour">Last hour</button>
+              <button type="button" class="soft small" data-span="day" title="Clear the last 24 hours">Last day</button>
+              <button type="button" class="soft small" data-span="all" title="Clear all pages and searches">Clear all</button>
+            </div>
+          </div>
+          <div id="pg-list"></div>
+        </div>
       </section>
     </div>
     <footer id="panel-foot">
       <button type="button" class="icon" id="open-settings" title="Settings" aria-label="Settings" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M21.1 10.6v2.8l-2.5.3-.8 1.9 1.6 2-2 2-2-1.6-1.9.8-.3 2.5h-2.8l-.3-2.5-1.9-.8-2 1.6-2-2 1.6-2-.8-1.9-2.5-.3v-2.8l2.5-.3.8-1.9-1.6-2 2-2 2 1.6 1.9-.8.3-2.5h2.8l.3 2.5 1.9.8 2-1.6 2 2-1.6 2 .8 1.9z"/><circle cx="12" cy="12" r="3"/></svg></button>
       <span class="spacer"></span>
+      <button type="button" class="icon" id="open-history" title="History" aria-label="History" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4h4"/><path d="M12 7.5V12l3 2"/></svg></button>
       <button type="button" class="icon" id="open-folder" title="Open the download folder" aria-label="Open the download folder"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></button>
       <button type="button" class="icon" id="clear-list" title="Clear the list (the files stay on disk)" aria-label="Clear the list" disabled><svg viewBox="0 0 24 24"><path d="M4.5 7h15M10 7V4.5h4V7M6.5 7l1 12.5h9l1-12.5M10.5 11v5M13.5 11v5"/></svg></button>
     </footer>
+    <div id="confirm" hidden role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+      <div class="sheet">
+        <h3 id="confirm-title"></h3>
+        <p id="confirm-text"></p>
+        <div class="buttons"><button type="button" class="soft" id="confirm-no">Cancel</button><button type="button" class="danger" id="confirm-yes">Clear</button></div>
+      </div>
+    </div>
   </aside>
   <script src="ui.js"></script>
 </body>

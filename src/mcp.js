@@ -28,6 +28,7 @@ export async function startMcp(api) {
         'DRM-protected and encrypted streams are refused on purpose. ' +
         'An entry of kind "pieces" is a file the page\'s player fetches by script, often in pieces (sometimes a video file and an audio file side by side); it downloads as one MP4. ' +
         'An entry of kind "youtube" is a YouTube video: downloading it plays it in a hidden page with YouTube\'s own player (sound off, sped up) and keeps what the player receives, so it takes a while (about 10 seconds per minute of video, sometimes more); by default at the default quality from Settings (or the nearest lower one the player offers). ' +
+        'list_downloads lists past downloads (the window\'s too), newest first, with their paths. ' +
         'An entry of kind "unsupported" means the page plays a video whose format the app cannot read yet; it cannot be downloaded.',
     }
   );
@@ -145,6 +146,21 @@ export async function startMcp(api) {
         return fail(e.message);
       }
     }
+  );
+
+  server.registerTool(
+    'list_downloads',
+    {
+      title: 'List past downloads',
+      description:
+        'The download history, newest first: every finished download, by this agent or by the person in the app\'s window (by: "agent" or "window"), ' +
+        'with the saved file\'s path (file), whether it is still there (exists), the page it came from, quality, size and time. Kept across restarts; ' +
+        'with History off in Settings (history_on: false) nothing new is added. For downloads still running, use download_status.',
+      inputSchema: {
+        limit: z.number().int().min(1).max(2000).default(50).describe('At most this many, newest first (default 50)'),
+      },
+    },
+    async ({ limit }) => json(api.history(limit))
   );
 
   server.registerTool(

@@ -8,11 +8,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Core } from './core.js';
-import { addressOrSearch } from './address.js';
+import { addressOrSearch, SEARCH_URL } from './address.js';
 import { Bookmarks, isWebUrl } from './bookmarks.js';
 import { AdBlock, siteOf } from './adblock.js';
 import { Settings, settingsFile } from './settings.js';
 import { userName } from './names.js';
+import { DownloadHistory, PageHistory, downloadsFile, historySite } from './history.js';
+import { frameOfFile, mediaDuration } from './frames.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MCP = process.argv.includes('--mcp');
@@ -22,6 +24,8 @@ const TOPBAR = 48;
 const BOOKMARKS_BAR = 28; // shown under the top bar only when something is saved
 const PANEL = 360;
 const ICON = path.join(here, 'icon.png');
+const SUGGEST_ROW = 46; // one suggestion under the address bar (suggest.html)
+const SUGGEST_PAD = 14; // the popup's margin and padding, for its shadow
 
 // The settings file is shared by the window and the agent (settings.js); it is
 // found before the agent moves to its own profile folder.
@@ -168,6 +172,46 @@ app.whenReady().then(async () => {
     thumbnails: SHOW,
   });
 
+  // History (history.js). Downloads: one list for the window and the agent, in a
+  // file next to settings.json. Pages and searches: the window's own, in its
+  // profile folder; the agent keeps none (its browsing is not the person's).
+  const downloadHistory = new DownloadHistory(downloadsFile(SETTINGS_FILE));
+  const pageHistory = MCP ? null : new PageHistory(path.join(app.getPath('userData'), 'pages.json'), () => settings.get());
+  // Every finished download, when History is on. Its thumbnail: the card's,
+  // else one frame of the saved file (the agent's cards have no pictures).
+  core.on('download-finished', (dl) => {
+    if (dl.state !== 'done' || !settings.get().history) return;
+    let entry;
+    try {
+      entry = downloadHistory.add(
+        {
+          file: dl.file,
+          name: path.basename(dl.file),
+          folder: path.dirname(dl.file),
+          site: historySite(dl.pageUrl || ''),
+          page_url: dl.pageUrl,
+          page_title: dl.pageTitle,
+          quality: dl.quality && dl.quality !== 'default' ? dl.quality : null,
+          size: dl.bytes || null,
+          duration_s: dl.duration ? Math.round(dl.duration * 10) / 10 : null,
+          kind: dl.kind,
+          by: MCP ? 'agent' : 'window',
+          started_at: dl.startedAt,
+          finished_at: dl.finishedAt,
+        },
+        dl.thumb
+      );
+    } catch (e) {
+      return console.error('[history] could not save the download:', e.message);
+    }
+    // What the page didn't tell: a frame and the length, from the saved file.
+    if (!entry.thumb)
+      frameOfFile(dl.file)
+        .then((thumb) => downloadHistory.update(entry.id, { thumb }))
+        .catch((e) => process.env.DOWNLOADER_DEBUG && console.error('[history] no frame for', dl.file, e.message));
+    if (!entry.duration_s) mediaDuration(dl.file).then((s) => s && downloadHistory.update(entry.id, { duration_s: s }));
+  });
+
   // The site's icon on each card: the icon a page names (or its /favicon.ico),
   // fetched once per site like a browser does for its tabs, kept in memory.
   // Only for the window's cards (the hidden agent shows none).
@@ -200,6 +244,16 @@ app.whenReady().then(async () => {
   // has none: its window shows no star and no bookmarks bar.
   const bookmarks = MCP ? null : new Bookmarks(path.join(app.getPath('userData'), 'bookmarks.json'));
   const top = () => TABS + TOPBAR + (bookmarks?.list.length ? BOOKMARKS_BAR : 0);
+
+  // The suggestions under the address bar (the window only; set up below).
+  const popup = MCP
+    ? null
+    : new WebContentsView({ webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
+  let suggestions = [];
+  function hideSuggestions() {
+    suggestions = [];
+    if (popup?.getVisible()) popup.setVisible(false);
+  }
 
   // Tabs: one page view each, all on the same browser profile (cookies, logins).
   // The agent (--mcp) has exactly one, and no tab strip.
@@ -245,12 +299,16 @@ app.whenReady().then(async () => {
       tabs: MCP ? null : tabs.map(tabState),
       tab: current.id,
       settings: settings.public(),
+      // History's lists are fetched when they change (history-downloads, history-pages).
+      history_rev: { downloads: downloadHistory.rev, pages: pageHistory?.rev ?? 0 },
     };
   };
   const push = () => {
     if (!win.isDestroyed() && current) win.webContents.send('state', state());
   };
   core.on('change', push);
+  downloadHistory.on('change', push);
+  pageHistory?.on('change', push);
 
   // A changed setting (here, or by the other app in the same file) applies at once.
   const applySettings = () => {
@@ -316,6 +374,7 @@ app.whenReady().then(async () => {
   function selectTab(tab) {
     if (!tab || tab.wc.isDestroyed()) return;
     current = tab;
+    hideSuggestions();
     for (const t of tabs) t.view.setVisible(t === tab);
     core.setActive(tab.wc);
     if (tab.wc.getURL()) tab.wc.focus();
@@ -367,6 +426,14 @@ app.whenReady().then(async () => {
       if (e.isMainFrame && !e.isSameDocument) core.reset(wc);
     });
     for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(ev, push);
+    // Pages opened in the window's tabs go to its page history (Settings:
+    // "Remember pages I visit"; a search results page counts as a search).
+    if (pageHistory) {
+      wc.on('did-navigate', (_e, url) => pageHistory.visit(url, wc.getTitle()));
+      wc.on('did-navigate-in-page', (_e, url, isMainFrame) => isMainFrame && pageHistory.visit(url, wc.getTitle()));
+      wc.on('page-title-updated', (_e, title) => pageHistory.retitle(wc.getURL(), title));
+    }
+    wc.on('did-start-navigation', (e) => e.isMainFrame && !e.isSameDocument && tab === current && hideSuggestions());
     // The icons the page names, for its cards.
     wc.on('page-favicon-updated', (_e, urls) => {
       try {
@@ -475,6 +542,24 @@ app.whenReady().then(async () => {
     lastFrame: () => lastFrame,
     publicVideo,
     publicDownload,
+    // The download history, newest first, for list_downloads.
+    history: (limit) => ({
+      history_on: settings.get().history,
+      downloads: downloadHistory.entries(limit).map((e) => ({
+        name: e.name,
+        file: e.file,
+        folder: e.folder,
+        exists: !e.missing,
+        site: e.site || null,
+        page_url: e.page_url || null,
+        page_title: e.page_title || null,
+        quality: e.quality || null,
+        size_mb: e.size ? Math.round((e.size / 1048576) * 10) / 10 : null,
+        duration_s: e.duration_s ?? null,
+        by: e.by,
+        finished_at: e.finished_at,
+      })),
+    }),
   };
 
   // Only the app's own UI may use its controls.
@@ -482,7 +567,10 @@ app.whenReady().then(async () => {
   // The address bar takes an address or search words; the MCP tool open_page takes addresses only.
   ipcMain.handle('navigate', (e, text) => {
     if (!fromUi(e)) return null;
+    hideSuggestions();
     const url = addressOrSearch(text);
+    // Search words go to the page history as a search ("Remember my searches").
+    if (url && pageHistory && url.startsWith(SEARCH_URL) && url !== String(text).trim()) pageHistory.search(text);
     return url ? api.openPage(url).catch((err) => ({ error: err.message })) : null;
   });
   ipcMain.handle('download', (e, id, quality, name) => {
@@ -573,6 +661,120 @@ app.whenReady().then(async () => {
     bookmarksChanged();
   });
 
+  // --- History: the view in the panel ---
+  // The UI names entries by id; the paths come from the history file.
+  const NO_OPEN = process.env.DOWNLOADER_NO_OPEN === '1';
+  const publicEntry = (e) => ({
+    id: e.id,
+    name: e.name,
+    file: e.file,
+    folder: e.folder,
+    site: e.site || null,
+    page_url: e.page_url || null,
+    page_title: e.page_title || null,
+    quality: e.quality || null,
+    size_mb: e.size ? Math.round((e.size / 1048576) * 10) / 10 : null,
+    duration_s: e.duration_s ?? null,
+    by: e.by,
+    finished_at: e.finished_at,
+    thumb: !!e.thumb,
+    missing: !!e.missing,
+  });
+  ipcMain.handle('history-downloads', (e) => (fromUi(e) ? { on: settings.get().history, entries: downloadHistory.entries().map(publicEntry) } : null));
+  ipcMain.handle('history-thumb', (e, id) => (fromUi(e) ? downloadHistory.thumb(String(id)) : null));
+  // A click opens the file with the system's player; DOWNLOADER_NO_OPEN=1 (the
+  // tests) only writes "[open-file] <path>" (and "[show-file]") to stderr.
+  ipcMain.handle('history-open', async (e, id) => {
+    const entry = fromUi(e) && downloadHistory.get(String(id));
+    if (!entry) return null;
+    if (!fs.existsSync(entry.file)) return { error: 'missing' };
+    console.error(`[open-file] ${entry.file}`);
+    if (!NO_OPEN) {
+      const err = await shell.openPath(entry.file);
+      if (err) return { error: err };
+    }
+    return { file: entry.file };
+  });
+  ipcMain.handle('history-show', (e, id) => {
+    const entry = fromUi(e) && downloadHistory.get(String(id));
+    if (!entry) return null;
+    if (!fs.existsSync(entry.file)) return { error: 'missing' };
+    console.error(`[show-file] ${entry.file}`);
+    if (!NO_OPEN) shell.showItemInFolder(entry.file);
+    return { file: entry.file };
+  });
+  ipcMain.handle('history-remove', (e, id) => (fromUi(e) ? downloadHistory.remove(String(id)) : null));
+  ipcMain.handle('history-clear', (e) => (fromUi(e) ? downloadHistory.clear() : null));
+  // Pages and searches (the window only).
+  ipcMain.handle('history-pages', (e, filter) => {
+    if (!fromUi(e) || !pageHistory) return null;
+    const s = settings.get();
+    return { pages_on: s.pages, searches_on: s.searches, ...pageHistory.entries({ filter: typeof filter === 'string' ? filter : '' }) };
+  });
+  // A click opens the page again (a search runs again) in the tab in front.
+  ipcMain.handle('history-page-open', (e, id) => {
+    const entry = fromUi(e) && pageHistory?.get(String(id));
+    if (!entry || !isWebUrl(entry.url)) return null;
+    return api.openPage(entry.url).catch((err) => ({ error: err.message }));
+  });
+  ipcMain.handle('history-page-remove', (e, id) => {
+    if (fromUi(e) && pageHistory) pageHistory.remove(String(id));
+  });
+  const SPANS = { hour: 3600e3, day: 24 * 3600e3, all: null };
+  ipcMain.handle('history-pages-clear', (e, span) => (fromUi(e) && pageHistory && span in SPANS ? pageHistory.clear(SPANS[span]) : null));
+
+  // --- Suggestions under the address bar ---
+  // A small view of its own (ui/suggest.html), on top of the page, since the
+  // page view covers the window's own page. The address bar keeps the focus
+  // and the keys; this view only shows the list and takes clicks.
+  if (popup) {
+    popup.setBackgroundColor('#00000000');
+    popup.setVisible(false);
+    win.contentView.addChildView(popup);
+    popup.webContents.on('will-navigate', (ev) => ev.preventDefault());
+    popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    popup.webContents.loadFile(path.join(here, 'ui', 'suggest.html')).catch(() => {});
+  }
+  const fromPopup = (e) => !!popup && e.sender === popup.webContents && e.senderFrame?.url.startsWith('file:');
+  const publicSuggestion = (x) => ({ type: x.type, title: x.title || '', url: x.url, query: x.query || null });
+  ipcMain.handle('suggest', (e, text, rect) => {
+    if (!fromUi(e) || !pageHistory || !popup) return 0;
+    suggestions = pageHistory.suggest(String(text ?? ''), 8);
+    if (!suggestions.length || !rect) {
+      hideSuggestions();
+      return 0;
+    }
+    popup.setBounds({
+      x: Math.round(rect.x) - SUGGEST_PAD,
+      y: Math.round(rect.y) - SUGGEST_PAD + 4,
+      width: Math.round(rect.width) + 2 * SUGGEST_PAD,
+      height: suggestions.length * SUGGEST_ROW + 2 * SUGGEST_PAD + 8,
+    });
+    popup.webContents.send('suggestions', { items: suggestions.map(publicSuggestion), text: String(text), sel: -1 });
+    win.contentView.addChildView(popup); // on top of every tab, also one opened since
+    popup.setVisible(true);
+    return suggestions.length;
+  });
+  ipcMain.handle('suggest-select', (e, i) => {
+    if (fromUi(e) && popup?.getVisible()) popup.webContents.send('suggest-select', i);
+  });
+  ipcMain.handle('suggest-hide', (e) => {
+    if (fromUi(e)) hideSuggestions();
+  });
+  // Enter on a picked suggestion (the bar), or a click on one (the popup).
+  ipcMain.handle('suggest-open', (e, i) => {
+    if (!fromUi(e) && !fromPopup(e)) return null;
+    const x = suggestions[i];
+    hideSuggestions();
+    if (!x || !isWebUrl(x.url)) return null;
+    if (x.type === 'search') pageHistory.search(x.query);
+    if (fromPopup(e)) win.webContents.send('suggest-opened', x.type === 'search' ? x.query : x.url);
+    current.wc.focus();
+    return api.openPage(x.url).catch((err) => ({ error: err.message }));
+  });
+  win.on('resize', hideSuggestions);
+  flushPages = () => pageHistory?.flush();
+
   await win.loadFile(path.join(here, 'ui', 'index.html'));
   push();
 
@@ -580,10 +782,13 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => app.quit());
+// The page history waits half a second before it writes; write it now.
+let flushPages = () => {};
 // Write the cookies (logins) to disk before quitting.
 let flushed = false;
 app.on('before-quit', (e) => {
   if (flushed) return;
+  flushPages();
   e.preventDefault();
   flushed = true;
   session

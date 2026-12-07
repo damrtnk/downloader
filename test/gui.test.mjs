@@ -163,7 +163,7 @@ export async function launch(env, switches = [HOST_RULES], { log = false } = {})
     }
     throw new Error('page not found');
   };
-  return { proc, browser, port, log: lines, ui: await find((u) => u.startsWith('file:')) };
+  return { proc, browser, port, log: lines, ui: await find((u) => u.startsWith('file:') && u.endsWith('/ui/index.html')) };
 }
 
 export async function run() {

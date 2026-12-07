@@ -1270,6 +1270,12 @@ export class Core extends EventEmitter {
       folderCreated: created,
       error: null,
       startedAt: new Date().toISOString(),
+      // For its History entry: the video's entry goes when the page changes.
+      pageUrl: v.pageUrl ?? null,
+      pageTitle: v.pageTitle ?? null,
+      duration: v.duration ?? null,
+      kind: v.kind,
+      thumb: v.thumb ?? null,
     };
     this.downloads.set(dl.id, dl);
     // Reserve the name so a second download does not pick the same file.
@@ -1409,6 +1415,10 @@ export class Core extends EventEmitter {
 
   finish(dl, error) {
     delete dl.abort;
+    // A thumbnail that came while it downloaded.
+    const v = this.videos.get(dl.videoId);
+    if (!dl.thumb) dl.thumb = v?.thumb ?? null;
+    if (!dl.duration) dl.duration = v?.duration ?? null;
     dl.finishedAt = new Date().toISOString();
     if (error) {
       dl.state = 'failed';

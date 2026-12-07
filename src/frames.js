@@ -120,36 +120,58 @@ async function tailHeader(url, net, head, mdat, total) {
 // One frame from the sample, as a small JPEG data URL: the most typical of the
 // first 30 frames (ffmpeg's thumbnail filter; a fade from black rarely wins),
 // FRAME_WIDTH wide. ffmpeg reads only the local file.
-export async function frameOf(sample, { signal } = {}) {
+export async function frameOf(sample, opts) {
   const file = path.join(os.tmpdir(), `downloader-thumb-${crypto.randomBytes(6).toString('hex')}.bin`);
   fs.writeFileSync(file, sample);
   try {
-    const args = ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', file, '-map', '0:v:0', '-vf', `thumbnail=30,scale=${FRAME_WIDTH}:-2`, '-frames:v', '1', '-f', 'mjpeg', '-q:v', '5', 'pipe:1'];
-    const jpeg = await new Promise((resolve, reject) => {
-      const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-      const out = [];
-      let err = '';
-      const timer = setTimeout(() => proc.kill('SIGKILL'), FFMPEG_TIMEOUT);
-      const stop = () => proc.kill('SIGKILL');
-      signal?.addEventListener('abort', stop, { once: true });
-      proc.stdout.on('data', (b) => out.push(b));
-      proc.stderr.on('data', (b) => (err = (err + b).slice(-500)));
-      proc.on('error', reject);
-      proc.on('close', (code) => {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', stop);
-        const buf = Buffer.concat(out);
-        if (code === 0 && buf.length > 100 && buf[0] === 0xff && buf[1] === 0xd8) resolve(buf);
-        else reject(new Error(`ffmpeg made no frame (${code}): ${err.trim().split('\n').pop() || 'no output'}`));
-      });
-    });
-    return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+    return await frameOfFile(file, opts);
   } finally {
     fs.rmSync(file, { force: true });
   }
 }
 
+// The same from a local file (a sample, or a finished download for its
+// History entry); ffmpeg reads only its start.
+export async function frameOfFile(file, { signal } = {}) {
+  const args = ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', file, '-map', '0:v:0', '-vf', `thumbnail=30,scale=${FRAME_WIDTH}:-2`, '-frames:v', '1', '-f', 'mjpeg', '-q:v', '5', 'pipe:1'];
+  const jpeg = await new Promise((resolve, reject) => {
+    const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const out = [];
+    let err = '';
+    const timer = setTimeout(() => proc.kill('SIGKILL'), FFMPEG_TIMEOUT);
+    const stop = () => proc.kill('SIGKILL');
+    signal?.addEventListener('abort', stop, { once: true });
+    proc.stdout.on('data', (b) => out.push(b));
+    proc.stderr.on('data', (b) => (err = (err + b).slice(-500)));
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+      const buf = Buffer.concat(out);
+      if (code === 0 && buf.length > 100 && buf[0] === 0xff && buf[1] === 0xd8) resolve(buf);
+      else reject(new Error(`ffmpeg made no frame (${code}): ${err.trim().split('\n').pop() || 'no output'}`));
+    });
+  });
+  return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+}
+
 // The thumbnail of a video from its own bytes (a data URL), or an error.
 export async function frameThumb(v, net, opts) {
   return frameOf(await sampleOf(v, net), opts);
+}
+
+// A saved file's length in seconds (what ffmpeg says when it opens it), or null.
+export function mediaDuration(file) {
+  return new Promise((resolve) => {
+    const proc = spawn(ffmpegPath, ['-hide_banner', '-nostdin', '-i', file], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    const timer = setTimeout(() => proc.kill('SIGKILL'), FFMPEG_TIMEOUT);
+    proc.stderr.on('data', (b) => (err = (err + b).slice(0, 20000)));
+    proc.on('error', () => resolve(null));
+    proc.on('close', () => {
+      clearTimeout(timer);
+      const m = /Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)/.exec(err);
+      resolve(m ? Math.round((+m[1] * 3600 + +m[2] * 60 + +m[3]) * 10) / 10 : null);
+    });
+  });
 }

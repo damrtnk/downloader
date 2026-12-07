@@ -31,7 +31,9 @@ export const DEFAULTS = Object.freeze({
   parallel: 3, // downloads that run at once; the rest wait their turn
   notify: true, // a notification when a download is done (the window)
   adblock: true, // ad blocking on for sites with no choice of their own
-  history: true, // keep a download history (2.22)
+  history: true, // keep a list of finished downloads (history.js)
+  pages: true, // remember the pages opened in the window
+  searches: true, // remember the searches typed in the address bar
 });
 
 // Keeps only known keys with valid values; anything else falls back to the default.
@@ -41,7 +43,7 @@ export function clean(raw = {}) {
   if (typeof raw.folder === 'string' && path.isAbsolute(raw.folder)) s.folder = raw.folder;
   if (QUALITIES.includes(raw.quality)) s.quality = raw.quality;
   if (Number.isInteger(raw.parallel) && raw.parallel >= 1 && raw.parallel <= MAX_PARALLEL) s.parallel = raw.parallel;
-  for (const k of ['notify', 'adblock', 'history']) if (typeof raw[k] === 'boolean') s[k] = raw[k];
+  for (const k of ['notify', 'adblock', 'history', 'pages', 'searches']) if (typeof raw[k] === 'boolean') s[k] = raw[k];
   return s;
 }
 

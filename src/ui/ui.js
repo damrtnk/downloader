@@ -240,17 +240,23 @@ function itemHtml(v, s) {
       </div>`;
 }
 
-// --- Settings: a view in the panel, opened from the bottom bar ---
+// --- Settings and History: views in the panel, opened from the bottom bar ---
 let view = 'videos';
 function showView(name) {
   view = name;
   $('#videos').hidden = name !== 'videos';
   $('#settings').hidden = name !== 'settings';
+  $('#hist').hidden = name !== 'hist';
   $('#open-settings').setAttribute('aria-pressed', String(name === 'settings'));
+  $('#open-history').setAttribute('aria-pressed', String(name === 'hist'));
   $('#panel-body').scrollTop = 0;
+  closeConfirm(false);
+  if (name === 'hist') loadHistory(true);
 }
 $('#open-settings').addEventListener('click', () => showView(view === 'settings' ? 'videos' : 'settings'));
 $('#settings-back').addEventListener('click', () => showView('videos'));
+$('#open-history').addEventListener('click', () => showView(view === 'hist' ? 'videos' : 'hist'));
+$('#hist-back').addEventListener('click', () => showView('videos'));
 
 $('#open-folder').addEventListener('click', () => window.api.openFolder());
 $('#clear-list').addEventListener('click', () => window.api.clearList());
@@ -262,7 +268,8 @@ $('#theme').addEventListener('click', (e) => {
 });
 $('#quality').addEventListener('change', (e) => e.target.name === 'quality' && save({ quality: e.target.value }));
 $('#parallel').addEventListener('change', (e) => save({ parallel: Number(e.target.value) }));
-for (const key of ['notify', 'adblock', 'history']) $(`#${key}`).addEventListener('change', (e) => save({ [key]: e.target.checked }));
+const SWITCHES = ['notify', 'adblock', 'history', 'pages', 'searches'];
+for (const key of SWITCHES) $(`#${key}`).addEventListener('change', (e) => save({ [key]: e.target.checked }));
 $('#folder-change').addEventListener('click', () => window.api.pickFolder());
 
 // Puts the saved settings into the controls (only what differs, so nothing
@@ -274,7 +281,7 @@ function renderSettings(st) {
   if ($('#parallel').options.length !== st.max_parallel)
     $('#parallel').innerHTML = Array.from({ length: st.max_parallel }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
   if ($('#parallel').value !== String(st.parallel)) $('#parallel').value = String(st.parallel);
-  for (const key of ['notify', 'adblock', 'history']) if ($(`#${key}`).checked !== st[key]) $(`#${key}`).checked = st[key];
+  for (const key of SWITCHES) if ($(`#${key}`).checked !== st[key]) $(`#${key}`).checked = st[key];
   setHtml($('#folder'), `<bdi>${esc(st.folder)}</bdi>`);
   $('#folder').title = st.folder;
   $('#folder-change').disabled = st.folder_locked;
@@ -290,6 +297,7 @@ function render(s) {
   renderTabs(s);
   renderBar(s);
   renderSettings(s.settings);
+  if (view === 'hist') loadHistory(false);
   // A tab switch always shows that tab's address; otherwise the bar is left alone while you type in it.
   if (s.tab !== shownTab || document.activeElement !== $('#url')) $('#url').value = s.url && s.url !== 'about:blank' ? s.url : '';
   shownTab = s.tab;
@@ -402,6 +410,261 @@ for (const list of [$('#list'), $('#morelist')]) {
     if (e.target.matches('input[data-rename]') && editing && !document.hidden) setTimeout(() => editing && document.activeElement !== document.querySelector('input[data-rename]') && endRename(true), 0);
   });
 }
+
+// --- History ---
+// The lists are fetched when the view opens and whenever they change (the
+// state's history_rev goes up, also when the agent adds a download).
+let histTab = 'downloads';
+let shownRev = null;
+const histThumbs = new Map(); // entry id -> data: URL
+const FOLDER = '<svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>';
+const CROSS = '<svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>';
+const SEARCH_ICON = '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg>';
+const CLOCK = '<svg viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4h4"/><path d="M12 7.5V12l3 2"/></svg>';
+
+const sameDay = (a, b) => a.toDateString() === b.toDateString();
+function dayLabel(d) {
+  const now = new Date();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(d, now)) return 'Today';
+  if (sameDay(d, yesterday)) return 'Yesterday';
+  return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+}
+const timeOf = (d) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+function whenLabel(iso) {
+  const d = new Date(iso);
+  const day = dayLabel(d);
+  return `${day.includes(',') ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : day}, ${timeOf(d)}`;
+}
+const shortUrl = (u) => String(u || '').replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+async function loadHistory(force) {
+  const rev = last?.history_rev ? `${last.history_rev.downloads} ${last.history_rev.pages}` : '';
+  if (!force && rev === shownRev) return;
+  shownRev = rev;
+  if (histTab === 'downloads') renderDownloads(await window.api.historyDownloads());
+  else renderPages(await window.api.historyPages($('#pg-filter').value));
+}
+function showHistTab(tab) {
+  histTab = tab;
+  for (const b of document.querySelectorAll('#hist-tabs [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+  $('#hist-downloads').hidden = tab !== 'downloads';
+  $('#hist-pages').hidden = tab !== 'pages';
+  loadHistory(true);
+}
+$('#hist-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tab]');
+  if (b) showHistTab(b.dataset.tab);
+});
+for (const b of document.querySelectorAll('#hist [data-settings]')) b.addEventListener('click', () => showView('settings'));
+
+// Downloads: every finished one, newest first.
+let dlEntries = [];
+let lastDownloads = null;
+// A thumbnail comes by id, once; the list is drawn again when it arrives.
+function histThumb(id) {
+  if (histThumbs.has(id) || asking.has(id)) return histThumbs.get(id);
+  asking.add(id);
+  window.api.historyThumb(id).then((url) => {
+    asking.delete(id);
+    if (!url) return;
+    histThumbs.set(id, url);
+    if (lastDownloads && view === 'hist' && histTab === 'downloads') renderDownloads(lastDownloads);
+  });
+  return undefined;
+}
+function renderDownloads(h) {
+  if (!h) return;
+  lastDownloads = h;
+  dlEntries = h.entries;
+  $('#dl-off').hidden = h.on;
+  $('#dl-clear').disabled = !h.entries.length;
+  const missing = h.entries.filter((e) => e.missing).length;
+  setHtml($('#dl-count'), h.entries.length ? esc(plural(h.entries.length, 'download')) + (missing ? ` · ${missing} missing` : '') : '');
+  if (!h.entries.length) {
+    setHtml($('#dl-list'), `<div class="hempty">${CLOCK}No downloads yet.<br>Finished downloads show up here, also the agent's.</div>`);
+    return;
+  }
+  setHtml($('#dl-list'), h.entries.map(downloadHtml).join(''));
+}
+function downloadHtml(e) {
+  const shot = e.thumb ? histThumb(e.id) : null;
+  const dot = e.name.lastIndexOf('.');
+  const [base, ext] = dot > 0 ? [e.name.slice(0, dot), e.name.slice(dot)] : [e.name, ''];
+  const site = e.site || '';
+  const details = [site, e.quality, e.size_mb ? `${e.size_mb} MB` : ''].filter(Boolean).join(' · ');
+  const by = e.by === 'agent' ? ' · <span class="by" title="Downloaded by an agent over MCP">Agent</span>' : '';
+  const when = `${esc(whenLabel(e.finished_at))}${by}`;
+  const title = e.missing ? 'The file was deleted or moved' : `Open ${e.file}`;
+  return `<div class="hent${e.missing ? ' missing' : ''}" data-id="${esc(e.id)}" data-testid="hist-${esc(e.id)}">
+      <div class="hmain" role="button" tabindex="${e.missing ? -1 : 0}" title="${esc(title)}" aria-disabled="${e.missing}">
+        <div class="thumb sm">${shot ? `<img class="shot" src="${esc(shot)}" alt="">` : `<div class="ph">${PLAY}</div>`}` +
+    (site ? `<span class="site" title="${esc(site)}">${badge(site.replace(/:\d+$/, ''))}</span>` : '') +
+    (e.duration_s ? `<span class="len">${clock(e.duration_s)}</span>` : '') +
+    `</div>
+        <div class="info"><div class="name">${esc(base)}<span class="ext">${esc(ext)}</span></div>
+          <div class="meta">${esc(details)}</div>
+          <div class="meta">${e.missing ? '<span class="miss">Missing</span> · deleted or moved' : when}</div>
+        </div>
+      </div>
+      <div class="hact">
+        <button type="button" class="icon" data-act="show" title="Show in folder" aria-label="Show in folder" ${e.missing ? 'disabled' : ''}>${FOLDER}</button>
+        <button type="button" class="icon" data-act="remove" title="Remove from history (the file stays)" aria-label="Remove from history">${CROSS}</button>
+      </div>
+    </div>`;
+}
+$('#dl-list').addEventListener('click', (ev) => {
+  const ent = ev.target.closest('.hent');
+  if (!ent) return;
+  const id = ent.dataset.id;
+  const act = ev.target.closest('[data-act]')?.dataset.act;
+  if (act === 'show') window.api.historyShow(id);
+  else if (act === 'remove') window.api.historyRemove(id);
+  else if (ev.target.closest('.hmain') && !ent.classList.contains('missing')) window.api.historyOpen(id).then((r) => r?.error === 'missing' && loadHistory(true));
+});
+$('#dl-list').addEventListener('keydown', (ev) => {
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('.hmain')) {
+    ev.preventDefault();
+    ev.target.click();
+  }
+});
+$('#dl-clear').addEventListener('click', () =>
+  ask('Clear the download history?', `${plural(dlEntries.length, 'entry', 'entries')} for you and the agent. The files stay on disk.`, () => window.api.historyClear())
+);
+
+// Pages and searches: grouped by day, filtered by the search box.
+let filterTimer = null;
+$('#pg-filter').addEventListener('input', () => {
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(() => loadHistory(true), 80);
+});
+function renderPages(h) {
+  if (!h) return;
+  const off = [!h.pages_on && 'pages', !h.searches_on && 'searches'].filter(Boolean);
+  $('#pg-off').hidden = !off.length;
+  $('#pg-off span').textContent = off.length ? `Not remembering ${off.join(' or ')}: new ones aren't added.` : '';
+  for (const b of document.querySelectorAll('#pg-clear button')) b.disabled = !h.all;
+  const filter = $('#pg-filter').value.trim();
+  setHtml($('#pg-count'), h.all ? esc(filter ? `${h.total} of ${h.all}` : plural(h.all, 'entry', 'entries')) : '');
+  if (!h.entries.length) {
+    setHtml($('#pg-list'), filter ? `<div class="hempty">${SEARCH_ICON}Nothing matches “${esc(filter)}”.</div>` : `<div class="hempty">${CLOCK}No pages yet.<br>Pages you open and searches you type show up here.</div>`);
+    return;
+  }
+  let html = '';
+  let day = null;
+  for (const e of h.entries) {
+    const d = new Date(e.at);
+    const label = dayLabel(d);
+    if (label !== day) {
+      html += `${day ? '</div>' : ''}<h4 class="day">${esc(label)}</h4><div class="pcard">`;
+      day = label;
+    }
+    html += pageRowHtml(e, d);
+  }
+  html += '</div>';
+  if (h.total > h.entries.length) html += `<p class="more-note">Showing the newest ${h.entries.length} of ${h.total}. Search to find older ones.</p>`;
+  setHtml($('#pg-list'), html);
+}
+function pageRowHtml(e, d) {
+  const search = e.type === 'search';
+  const site = search ? '' : siteOf(e.url);
+  const icon = search ? SEARCH_ICON : site ? badge(site) : GLOBE;
+  const title = search ? e.query : e.title || shortUrl(e.url);
+  const sub = search ? 'Search' : shortUrl(e.url);
+  return `<div class="prow" data-id="${esc(e.id)}" data-type="${e.type}" title="${esc(search ? `Search again: ${e.query}` : `${e.title ? `${e.title}\n` : ''}${e.url}`)}">` +
+    `<span class="ic">${icon}</span><div class="txt"><div class="t">${esc(title)}</div><div class="u">${esc(sub)}</div></div>` +
+    `<span class="time">${esc(timeOf(d))}</span>` +
+    `<button type="button" class="x" title="Remove from history" aria-label="Remove ${esc(title)} from history">×</button></div>`;
+}
+$('#pg-list').addEventListener('click', (ev) => {
+  const row = ev.target.closest('.prow');
+  if (!row) return;
+  if (ev.target.closest('.x')) window.api.historyPageRemove(row.dataset.id);
+  else window.api.historyPageOpen(row.dataset.id);
+});
+const SPAN_TEXT = {
+  hour: ['Clear the last hour?', 'Pages and searches from the last hour are removed.'],
+  day: ['Clear the last day?', 'Pages and searches from the last 24 hours are removed.'],
+  all: ['Clear all pages and searches?', 'Every page and search in History is removed. Downloads stay.'],
+};
+$('#pg-clear').addEventListener('click', (ev) => {
+  const span = ev.target.closest('[data-span]')?.dataset.span;
+  if (span) ask(...SPAN_TEXT[span], () => window.api.historyPagesClear(span));
+});
+
+// The in-app question before clearing (no system dialog).
+let onYes = null;
+function ask(title, text, yes) {
+  onYes = yes;
+  $('#confirm-title').textContent = title;
+  $('#confirm-text').textContent = text;
+  $('#confirm').hidden = false;
+  $('#confirm-no').focus();
+}
+function closeConfirm(confirmed) {
+  const fn = onYes;
+  onYes = null;
+  $('#confirm').hidden = true;
+  if (confirmed && fn) fn();
+}
+$('#confirm-yes').addEventListener('click', () => closeConfirm(true));
+$('#confirm-no').addEventListener('click', () => closeConfirm(false));
+$('#confirm').addEventListener('click', (e) => e.target === $('#confirm') && closeConfirm(false));
+$('#confirm').addEventListener('keydown', (e) => e.key === 'Escape' && closeConfirm(false));
+
+// --- Suggestions under the address bar, from History's pages and searches ---
+// main shows them in a small view of its own over the page; the bar keeps the
+// focus: arrow keys pick, Enter opens the picked one, Escape closes the list.
+let sugCount = 0;
+let sugSel = -1;
+let sugAsk = 0;
+function askSuggestions() {
+  const r = $('#url').getBoundingClientRect();
+  const ask = ++sugAsk;
+  window.api.suggest($('#url').value, { x: r.left, y: r.bottom, width: r.width }).then((n) => {
+    if (ask !== sugAsk) return;
+    sugCount = n || 0;
+    sugSel = -1;
+  });
+}
+function hideSuggestions() {
+  sugAsk++;
+  if (!sugCount) return;
+  sugCount = 0;
+  sugSel = -1;
+  window.api.suggestHide();
+}
+$('#url').addEventListener('input', askSuggestions);
+$('#url').addEventListener('keydown', (e) => {
+  if (!sugCount) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    sugSel = e.key === 'ArrowDown' ? (sugSel + 1 >= sugCount ? -1 : sugSel + 1) : sugSel <= -1 ? sugCount - 1 : sugSel - 1;
+    window.api.suggestSelect(sugSel);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    hideSuggestions();
+  } else if (e.key === 'Enter' && sugSel >= 0) {
+    e.preventDefault();
+    const i = sugSel;
+    sugCount = 0;
+    sugSel = -1;
+    $('#url').blur();
+    window.api.suggestOpen(i);
+  }
+});
+$('#url').addEventListener('blur', () => setTimeout(() => document.activeElement !== $('#url') && hideSuggestions(), 150));
+$('#bar').addEventListener('submit', () => {
+  sugAsk++;
+  sugCount = 0;
+});
+window.api.onSuggestOpened((text) => {
+  sugCount = 0;
+  $('#url').value = text;
+  $('#url').blur();
+});
 
 window.api.onState(render);
 window.api.state().then(render);

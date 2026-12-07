@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Suggestions</title>
+  <style>
+    /* The suggestions under the address bar, from History's pages and searches.
+       A view of its own on top of the page; the address bar keeps the keys. */
+    :root {
+      color-scheme: light dark;
+      --text: #111111;
+      --muted: #5f5f66;
+      --card: #ffffff;
+      --card-line: #dcdce0;
+      --hover: #ececef;
+      --sel: #e4e4e8;
+      --badge: #ececef;
+      --badge-text: #45454d;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --text: #ececee;
+        --muted: #a1a1aa;
+        --card: #26262b;
+        --card-line: #3a3a42;
+        --hover: #303036;
+        --sel: #3a3a41;
+        --badge: #3a3a41;
+        --badge-text: #d4d4d8;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: transparent; overflow: hidden; font: 14px system-ui, sans-serif; color: var(--text); user-select: none; }
+    #box { margin: 14px; padding: 4px; border: 1px solid var(--card-line); border-radius: 10px; background: var(--card); box-shadow: 0 6px 18px rgba(0, 0, 0, .18), 0 1px 3px rgba(0, 0, 0, .12); }
+    .row { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 10px; border-radius: 7px; cursor: default; }
+    .row:hover { background: var(--hover); }
+    .row.sel { background: var(--sel); }
+    .ic { flex: none; width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: var(--badge); color: var(--badge-text); font-weight: 700; font-size: 12px; }
+    .ic svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .txt { flex: 1; min-width: 0; }
+    .t, .u { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .t { font-size: 13px; font-weight: 500; }
+    .u { font-size: 12px; color: var(--muted); margin-top: 1px; }
+    b { font-weight: 700; }
+    .kind { flex: none; font-size: 11px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div id="box" role="listbox" aria-label="Suggestions"></div>
+  <script src="suggest.js"></script>
+</body>
+</html>

@@ -89,7 +89,7 @@ export async function run() {
       s.close();
     }
     win.browser = await chromium.connectOverCDP(`http://127.0.0.1:${win.port}`);
-    win.ui = win.browser.contexts().flatMap((c) => c.pages()).find((x) => x.url().startsWith('file:'));
+    win.ui = win.browser.contexts().flatMap((c) => c.pages()).find((x) => x.url().startsWith('file:') && x.url().endsWith('/ui/index.html'));
     await win.ui.emulateMedia({ colorScheme: null });
     return darkPage;
   };
