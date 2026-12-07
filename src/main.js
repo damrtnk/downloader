@@ -15,6 +15,7 @@ import { Settings, settingsFile } from './settings.js';
 import { userName } from './names.js';
 import { DownloadHistory, PageHistory, downloadsFile, historySite } from './history.js';
 import { frameOfFile, mediaDuration } from './frames.js';
+import { watchClicks, lastClick, judgePopup, isAdPopup } from './popups.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MCP = process.argv.includes('--mcp');
@@ -295,6 +296,8 @@ app.whenReady().then(async () => {
       bookmarks: bookmarks ? bookmarks.list : null,
       bookmarked: !!bookmarks?.has(wc.getURL()),
       ad_blocking: { site: siteOf(wc.getURL()), on: adblock.isOn(wc.getURL()) },
+      // The last pop-up this tab's page was refused (popups.js), until it opens another page.
+      popup_blocked: current.blocked ? { url: current.blocked.url, count: current.blocked.count } : null,
       videos: listed.map((v, i) => publicVideo({ ...v, defaultQuality: core.defaultQuality(v), name: core.defaultName(v), ext: core.extension(v) }, i)),
       // For the window's cards: whether a video has a thumbnail, and its site's
       // icon (both fetched by id with the thumbnail / site-icon calls).
@@ -401,34 +404,37 @@ app.whenReady().then(async () => {
       },
     });
     const wc = view.webContents;
-    const tab = { id: nextTab++, view, wc, lastInput: 0 };
+    // lastInput: the last mouse or key press in the page; usedClick: the click
+    // that already opened a tab; blocked: the last pop-up refused (the note).
+    const tab = { id: nextTab++, view, wc, lastInput: 0, usedClick: 0, blocked: null, popups: Promise.resolve() };
     view.setBackgroundColor(tabBackground(wc));
     wc.on('did-start-navigation', (e) => e.isMainFrame && view.setBackgroundColor('#ffffff')); // a page is coming
     view.setVisible(false);
     win.contentView.addChildView(view);
     view.setBounds(bounds());
     core.addPage(wc);
+    watchClicks(wc);
     tabs.push(tab);
     if (MCP && !SHOW) wc.setAudioMuted(true);
 
-    // A link or script that opens a new window: in the window, a new tab, but
-    // only for http(s) pages and only right after a click or key press in this
-    // page (no pop-up storms). The agent's single page opens it in place.
+    // A link or script that opens a new window: popups.js decides (pop-up and
+    // pop-under ads stay shut); in the window it opens as a new tab (a middle
+    // or Ctrl+click one behind this one), the agent's single page opens it in
+    // place. Electron's own window is always refused. One at a time per tab, so
+    // one click opens at most one tab.
     wc.on('input-event', (_e, input) => {
       if (['mouseDown', 'keyDown', 'rawKeyDown'].includes(input.type)) tab.lastInput = Date.now();
     });
-    wc.setWindowOpenHandler(({ url }) => {
-      if (MCP) wc.loadURL(url);
-      else if (isWebUrl(url) && Date.now() - tab.lastInput < 5000) {
-        tab.lastInput = 0;
-        openPage(newTab({ focusBar: false }), url).catch(() => {});
-      } else console.error('[safety] blocked a new window:', url.slice(0, 200));
+    wc.setWindowOpenHandler(({ url, disposition }) => {
+      tab.popups = tab.popups.then(() => handlePopup(tab, url, disposition)).catch((e) => console.error('[popup]', e.message));
       return { action: 'deny' };
     });
 
-    // A new top-level page starts a fresh list of videos for this tab.
+    // A new top-level page starts a fresh list of videos for this tab, and drops its pop-up note.
     wc.on('did-start-navigation', (e) => {
-      if (e.isMainFrame && !e.isSameDocument) core.reset(wc);
+      if (!e.isMainFrame || e.isSameDocument) return;
+      core.reset(wc);
+      tab.blocked = null;
     });
     for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(ev, push);
     // Pages opened in the window's tabs go to its page history (Settings:
@@ -452,9 +458,38 @@ app.whenReady().then(async () => {
     return tab;
   }
 
-  // A new empty tab in front; the address bar takes the focus.
-  function newTab({ focusBar = true } = {}) {
+  // Every pop-up refused since the start: how many and the last one (for the agent's click).
+  let refused = { count: 0, url: null };
+  // A page tries to open a new tab or window (popups.js decides).
+  async function handlePopup(tab, url, disposition) {
+    const page = tab.wc.getURL();
+    const shield = adblock.isOn(page);
+    const allowed = adblock.popupsAllowed(page);
+    const asks = isWebUrl(url) && shield && !allowed;
+    const click = asks ? await lastClick(tab.wc).catch(() => null) : null;
+    if (tab.wc.isDestroyed()) return;
+    const v = judgePopup({ url, pageUrl: page, shield, allowed, click, input: tab.lastInput, used: tab.usedClick, ad: asks && isAdPopup(url, page) });
+    if (process.env.DOWNLOADER_DEBUG) console.error('[popup]', v.allow ? 'allowed' : 'blocked', `(${v.reason})`, disposition, url.slice(0, 160), JSON.stringify(click));
+    if (v.allow) {
+      if (v.at) tab.usedClick = v.at;
+      if (MCP) return void tab.wc.loadURL(url).catch(() => {});
+      openPage(newTab({ focusBar: false, front: disposition !== 'background-tab' }), url).catch(() => {});
+      return;
+    }
+    console.error(`[popup] blocked (${v.reason}): ${url.slice(0, 200)}`);
+    if (!isWebUrl(url)) return;
+    tab.blocked = { url, reason: v.reason, count: (tab.blocked?.count ?? 0) + 1 };
+    refused = { count: refused.count + 1, url };
+    push();
+  }
+
+  // A new empty tab, in front unless front is false; the address bar takes the focus.
+  function newTab({ focusBar = true, front = true } = {}) {
     const tab = createTab();
+    if (!front) {
+      push();
+      return tab;
+    }
     selectTab(tab);
     if (focusBar && !win.isDestroyed()) {
       win.webContents.focus();
@@ -533,6 +568,7 @@ app.whenReady().then(async () => {
       push();
       return { site: changed, on: adblock.isOn(changed), off_sites: [...adblock.off].sort() };
     },
+    refusedPopups: () => refused,
     adBlocking: () => ({ site: siteOf(current.wc.getURL()), on: adblock.isOn(current.wc.getURL()) }),
     isWindowOpen: () => !!api.loginWindow && !api.loginWindow.isDestroyed(),
     async closeWindow() {
@@ -647,6 +683,18 @@ app.whenReady().then(async () => {
     return api.openPage(url).catch((err) => ({ error: err.message }));
   });
   // The shield turns the ad blocker off (or back on) for the site that is open, and reloads it.
+  // The "Pop-up blocked" note: open the refused one in a new tab, allow pop-ups
+  // on this site for good (and open it), or close the note.
+  ipcMain.handle('popup', (e, action) => {
+    const tab = current;
+    if (!fromUi(e) || !tab.blocked || !['open', 'allow', 'dismiss'].includes(action)) return;
+    const { url } = tab.blocked;
+    tab.blocked = null;
+    if (action === 'allow') adblock.allowPopups(tab.wc.getURL());
+    if (action === 'dismiss' || !isWebUrl(url)) return push();
+    if (MCP) return void tab.wc.loadURL(url).catch(() => {});
+    openPage(newTab({ focusBar: false }), url).catch(() => {});
+  });
   ipcMain.handle('adblock-toggle', (e) => {
     const url = current.wc.getURL();
     if (!fromUi(e) || !siteOf(url)) return;

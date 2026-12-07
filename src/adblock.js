@@ -21,7 +21,9 @@
 // site by its own choice, else by the default in Settings ("Block ads on new
 // sites", on unless turned off; settings.js). The sites' own choices are kept
 // in adblock.json in the profile folder (the window's and the agent's profiles
-// each have their own): { off: [...], on: [...] }.
+// each have their own): { off: [...], on: [...], popups: [...] }. popups: the
+// sites where pop-ups are always allowed ("Always allow on this site", 2.26;
+// popups.js decides the rest).
 
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -53,10 +55,12 @@ export class AdBlock {
     this.engine = ElectronBlocker.deserialize(fs.readFileSync(ENGINE));
     this.off = new Set();
     this.on = new Set();
+    this.popups = new Set();
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       for (const s of saved.off ?? []) if (siteOf(s)) this.off.add(siteOf(s));
       for (const s of saved.on ?? []) if (siteOf(s)) this.on.add(siteOf(s));
+      for (const s of saved.popups ?? []) if (siteOf(s)) this.popups.add(siteOf(s));
     } catch {
       // No file yet: the default everywhere.
     }
@@ -75,8 +79,27 @@ export class AdBlock {
     if (!site) throw new Error('not a web site');
     (on ? this.on : this.off).add(site);
     (on ? this.off : this.on).delete(site);
-    fs.writeFileSync(this.file, JSON.stringify({ off: [...this.off].sort(), on: [...this.on].sort() }, null, 2));
+    this.save();
     return site;
+  }
+
+  // Pop-ups on a site: always allowed, or decided by popups.js (the default).
+  popupsAllowed(url) {
+    return this.popups.has(siteOf(url));
+  }
+
+  allowPopups(site) {
+    site = siteOf(site);
+    if (!site) throw new Error('not a web site');
+    this.popups.add(site);
+    this.save();
+    return site;
+  }
+
+  save() {
+    const data = { off: [...this.off].sort(), on: [...this.on].sort() };
+    if (this.popups.size) data.popups = [...this.popups].sort();
+    fs.writeFileSync(this.file, JSON.stringify(data, null, 2));
   }
 
   // The top page of the tab or window a request comes from. Requests with no

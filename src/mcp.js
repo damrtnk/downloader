@@ -229,7 +229,9 @@ export async function startMcp(api) {
     'click',
     {
       title: 'Click on the page',
-      description: 'Click at a point of the page, in screenshot pixels: to press a play button or close a cookie banner. Returns the videos found after the click.',
+      description:
+        'Click at a point of the page, in screenshot pixels: to press a play button or close a cookie banner. Returns the videos found after the click. ' +
+        'A link that opens a new tab opens here instead; a pop-up or pop-under ad the click set off is refused (popup_blocked: its address) while the ad blocker is on for the site.',
       inputSchema: {
         x: z.number().describe('Pixels from the left of the screenshot'),
         y: z.number().describe('Pixels from the top of the screenshot'),
@@ -237,6 +239,7 @@ export async function startMcp(api) {
       },
     },
     async ({ x, y, wait_seconds }) => {
+      const before = api.refusedPopups().count;
       try {
         await click(view.webContents, x, y);
       } catch (e) {
@@ -244,7 +247,8 @@ export async function startMcp(api) {
       }
       await sleep(wait_seconds * 1000);
       const s = api.state();
-      return json({ url: s.url, title: s.title, videos: s.videos });
+      const refused = api.refusedPopups();
+      return json({ url: s.url, title: s.title, videos: s.videos, popup_blocked: refused.count > before ? refused.url : null });
     }
   );
 

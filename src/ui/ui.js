@@ -15,6 +15,10 @@ $('#forward').addEventListener('click', () => window.api.forward());
 $('#reload').addEventListener('click', () => window.api.reload());
 $('#star').addEventListener('click', () => window.api.toggleBookmark());
 $('#shield').addEventListener('click', () => window.api.toggleAdBlocking());
+// The "Pop-up blocked" note: open it anyway, allow pop-ups on this site, or close the note.
+$('#popup-note .open').addEventListener('click', () => window.api.popup('open'));
+$('#popup-note .allow').addEventListener('click', () => window.api.popup('allow'));
+$('#popup-note .x').addEventListener('click', () => window.api.popup('dismiss'));
 $('#marks').addEventListener('click', (e) => {
   const mark = e.target.closest('.mark');
   if (!mark) return;
@@ -88,6 +92,10 @@ function renderBar(s) {
   const abLabel = !ab.site ? 'Ad blocker' : ab.on ? `Ads blocked on ${ab.site}: click to allow them on this site` : `Ads allowed on ${ab.site}: click to block them again`;
   $('#shield').title = abLabel;
   $('#shield').setAttribute('aria-label', abLabel);
+  // A pop-up this tab's page was refused (the window only; the agent's page opens nothing).
+  const pb = s.tabs ? s.popup_blocked : null;
+  $('#popup-note').hidden = !pb;
+  if (pb) $('#popup-note .what').title = `${pb.count > 1 ? `${pb.count} pop-ups blocked; the last one: ` : ''}${pb.url}`;
   // The agent's window (--mcp) has no bookmarks.
   $('#star').hidden = !s.bookmarks;
   if (!s.bookmarks) return;

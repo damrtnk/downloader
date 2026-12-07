@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('api', {
   openBookmark: (url) => ipcRenderer.invoke('bookmark-open', url),
   removeBookmark: (url) => ipcRenderer.invoke('bookmark-remove', url),
   toggleAdBlocking: () => ipcRenderer.invoke('adblock-toggle'),
+  popup: (action) => ipcRenderer.invoke('popup', action),
   setSettings: (patch) => ipcRenderer.invoke('settings-set', patch),
   pickFolder: () => ipcRenderer.invoke('settings-pick-folder'),
   newTab: () => ipcRenderer.invoke('newTab'),
