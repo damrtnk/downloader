@@ -490,6 +490,7 @@ Before the reload after asking for a quality, 1080p failed in 2 of 4 runs (stuck
 - Middle click and Ctrl+click now open their tab behind the page (disposition `background-tab`), like a browser; `target=_blank` and allowed pop-ups open in front.
 - The agent: same decision; what may open still opens in place (one page), and `click` now answers `popup_blocked` (the address refused by that click, else null). With the shield off, a page's own pop-up loads in place as before 2.26.
 - Tests: `test/popups.test.mjs` (14 checks: 2 without the app, 5 agent, 7 window); pages served as `news.example.net`, the other site `shop.example.org`, ads `syndication.exoclick.com` (host list) and `droci.buzz` (only a `$popup` rule), all mapped to 127.0.0.1. Clicks over CDP (`Input.dispatchMouseEvent`, also middle and Ctrl). Screenshots: `.proof/2.26/note-light.png`, `note-dark.png`.
+- Results: `npm test` 303 checks (289 before), `npm run test:dist` 305; AppImage 145.4 MB, .deb 123.7 MB (unchanged). One full `npm test` run had the window test's page screenshot time out once ("screenshot timed out", `captureTarget`, 10 s); the window test then passed twice alone and the next full run passed. Real pages (`node test/real.mjs --list`, 33 pages now): 31 of 33 downloaded; Vimeo is DRM (refused, as before); Bilibili fails on a part from `upos-hz-mirrorakam.akamaized.net` and fails the same way on the commit before 2.26 (63e8912), so it is not from this task (it downloaded at 2.15; Bilibili now hands out another CDN mirror).
 
 ## Ideas
 
