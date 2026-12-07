@@ -10,7 +10,7 @@ import path from 'node:path';
 import { parseM3u8, audioFor } from './hls.js';
 import { parseMpd } from './dash.js';
 import { parseVimeo, looksVimeoManifest, hasDrmBoxes } from './vimeo.js';
-import { downloadTracks, hlsParts, remux } from './segments.js';
+import { downloadTracks, downloadFile, hlsParts, partsDone, remux } from './segments.js';
 import { probeMp4, groupFiles, fileKey, wholeUrl, hasRangeQuery } from './pieces.js';
 import { isAdUrl } from './ads.js';
 import { findEmbedded } from './embedded.js';
@@ -278,8 +278,11 @@ export class Core extends EventEmitter {
   // default quality ("highest", "1080p", ...) and how many downloads run at once
   // (settings.js); read at each download, so a change applies to the next one.
   // thumbnails: take a picture of each video for the window's cards.
-  constructor({ session, webContents, settings, openHidden = null, thumbnails = false }) {
+  // store: the file that keeps unfinished downloads across a restart (they
+  // come back paused); null keeps none.
+  constructor({ session, webContents, settings, openHidden = null, thumbnails = false, store = null }) {
     super();
+    this.setMaxListeners(100); // each download_status call with wait_seconds listens for a while
     this.thumbs = thumbnails;
     this.framing = 0; // frames being taken from videos (frames.js)
     this.ses = session;
@@ -290,12 +293,13 @@ export class Core extends EventEmitter {
     this.active = null; // the page in front: gets responses no page claims (workers, other windows)
     this.videos = new Map(); // id -> video (of every page; video.page tells which)
     this.downloads = new Map(); // id -> download
-    this.waiting = []; // downloads waiting for their turn: [{ dl, start }]
+    this.waiting = []; // downloads waiting for their turn, in order
     this.reqHeaders = new Map(); // request id -> request headers
     this.ownRequests = new Set(); // ids of the app's own requests
-    this.pendingFiles = new Map(); // url -> [download] (plain files via downloadURL)
     this.nextVideo = 1;
     this.nextDownload = 1;
+    this.store = store;
+    this.restore();
     if (webContents) this.addPage(webContents);
     this.attach();
     // Pages with several videos are looked at every second to tell the main one.
@@ -565,11 +569,12 @@ export class Core extends EventEmitter {
 
   // Requests made by the app itself, through the browser session: same cookies
   // and network stack as the page.
-  async request(url, { referer, range, cache = 'no-store' } = {}) {
+  // range: [start, end], or [start, null] for the rest of the file.
+  async request(url, { referer, range, cache = 'no-store', signal } = {}) {
     const headers = { [OWN_MARK]: '1' };
     if (referer) headers[REFERER_MARK] = referer;
-    if (range) headers.Range = `bytes=${range[0]}-${range[1]}`;
-    const res = await this.ses.fetch(url, { credentials: 'include', headers, cache });
+    if (range) headers.Range = `bytes=${range[0]}-${range[1] ?? ''}`;
+    const res = await this.ses.fetch(url, { credentials: 'include', headers, cache, signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res;
   }
@@ -610,13 +615,13 @@ export class Core extends EventEmitter {
     return (await this.request(url, { referer })).text();
   }
 
-  async fetchBytes(url, range, referer) {
-    return Buffer.from(await (await this.request(url, { referer, range })).arrayBuffer());
+  async fetchBytes(url, range, referer, signal) {
+    return Buffer.from(await (await this.request(url, { referer, range, signal })).arrayBuffer());
   }
 
   // Total size of a file, from a one-byte range request (null if unknown).
-  async size(url, referer) {
-    const res = await this.request(url, { referer, range: [0, 0] });
+  async size(url, referer, signal) {
+    const res = await this.request(url, { referer, range: [0, 0], signal });
     const cr = res.headers.get('content-range');
     res.body?.cancel().catch(() => {});
     if (cr && /\/(\d+)$/.test(cr)) return Number(cr.match(/\/(\d+)$/)[1]);
@@ -627,8 +632,8 @@ export class Core extends EventEmitter {
   net(referer) {
     return {
       text: (url) => this.fetchText(url, referer),
-      bytes: (url, range) => this.fetchBytes(url, range, referer),
-      size: (url) => this.size(url, referer),
+      bytes: (url, range, signal) => this.fetchBytes(url, range, referer, signal),
+      size: (url, signal) => this.size(url, referer, signal),
     };
   }
 
@@ -1149,8 +1154,13 @@ export class Core extends EventEmitter {
   clear(wc) {
     const page = this.pageOf(wc);
     if (page) for (const [id, v] of this.videos) if (v.page === page) this.videos.delete(id);
-    for (const [id, d] of this.downloads) if (d.state === 'done' || d.state === 'failed') this.downloads.delete(id);
+    // A failed download leaves the list with what it had fetched (no Retry any more).
+    for (const [id, d] of this.downloads) {
+      if (d.state === 'failed') this.cleanup(d);
+      if (d.state === 'done' || d.state === 'failed' || d.state === 'cancelled') this.downloads.delete(id);
+    }
     if (page) page.order = '';
+    this.save();
     this.emit('change');
   }
 
@@ -1269,6 +1279,7 @@ export class Core extends EventEmitter {
       file,
       folderCreated: created,
       error: null,
+      note: null,
       startedAt: new Date().toISOString(),
       // For its History entry: the video's entry goes when the page changes.
       pageUrl: v.pageUrl ?? null,
@@ -1276,21 +1287,33 @@ export class Core extends EventEmitter {
       duration: v.duration ?? null,
       kind: v.kind,
       thumb: v.thumb ?? null,
+      // What to fetch, kept so a paused download can go on, also after a restart.
+      job: this.jobOf(v, q),
     };
     this.downloads.set(dl.id, dl);
     // Reserve the name so a second download does not pick the same file.
     fs.writeFileSync(file, '');
-    const start = () => {
-      dl.state = 'downloading';
-      if (v.kind === 'file') this.downloadFile(v, dl);
-      else if (v.kind === 'youtube') this.downloadYoutube(v, dl, q);
-      else this.downloadStream(v, dl, q);
-    };
     // Only so many run at once (Settings); the rest wait as "queued", in order.
-    this.waiting.push({ dl, start });
+    this.waiting.push(dl);
     this.startWaiting();
+    this.save();
     this.emit('change');
     return dl;
+  }
+
+  // Everything a download needs to start (or go on) without the page: plain
+  // data, saved as JSON with the unfinished downloads.
+  jobOf(v, q) {
+    if (v.kind === 'file') return { kind: 'file', url: v.url, referer: v.referer };
+    if (v.kind === 'youtube') return { kind: 'youtube', watchUrl: `${new URL(v.url).origin}/watch?v=${v.videoId}`, videoId: v.videoId, yt: q?.yt ?? null };
+    const tracks =
+      v.kind === 'hls'
+        ? [{ name: 'video', hls: q.streamUrl }, ...(q.audioUrl ? [{ name: 'audio', hls: q.audioUrl }] : [])]
+        : v.kind === 'pieces'
+          ? // Whole files, fetched in ranges; the address the player used last.
+            q.files.map((f, i) => ({ name: i === 0 ? 'video' : 'audio', whole: f.url }))
+          : q.reps.map((r, i) => ({ name: i === 0 ? 'video' : 'audio', parts: r.parts.map((p) => (p.data ? { b64: p.data.toString('base64') } : { uri: p.uri, range: p.range ?? null })) }));
+    return { kind: 'segments', referer: v.referer, tracks };
   }
 
   // The quality download() takes for this video when none is asked for.
@@ -1303,124 +1326,204 @@ export class Core extends EventEmitter {
     const max = this.settings().parallel || Infinity;
     let running = [...this.downloads.values()].filter((d) => d.state === 'downloading').length;
     while (this.waiting.length && running < max) {
-      this.waiting.shift().start();
+      this.start(this.waiting.shift());
       running++;
     }
   }
 
-  downloadFile(v, dl) {
-    const queue = this.pendingFiles.get(v.url) ?? [];
-    queue.push(dl);
-    this.pendingFiles.set(v.url, queue);
-    this.ses.downloadURL(v.url, { headers: { Referer: v.referer } });
+  // Runs a download (again). A run that is still stopping (just paused) ends
+  // first, so two never write the same files.
+  start(dl) {
+    const run = { abort: new AbortController() };
+    const before = dl.settled ?? Promise.resolve();
+    const resumed = dl.bytes > 0 || dl.progress > 0;
+    dl.run = run;
+    dl.state = 'downloading';
+    dl.error = null;
+    dl.retry = null;
+    dl.settled = before
+      .then(() => this.runJob(dl, run.abort.signal, resumed))
+      .then(
+        () => this.finish(dl, run, null),
+        (e) => this.finish(dl, run, e.stopped ? 'stopped' : e.message)
+      );
+    this.save();
+    this.emit('change');
+  }
+
+  async runJob(dl, signal, resumed) {
+    if (signal.aborted) throw Object.assign(new Error('stopped'), { stopped: true });
+    const job = dl.job;
+    const progress = (f, bytes) => {
+      dl.progress = f;
+      dl.bytes = bytes;
+      dl.retry = null;
+      this.emit('change');
+    };
+    // A dropped connection: the card says it tries again.
+    const onRetry = (n, of, e) => {
+      dl.retry = `Connection lost (${e.message}). Trying again (${n} of ${of})…`;
+      if (process.env.DOWNLOADER_DEBUG) console.error('[retry]', dl.id, dl.retry);
+      this.emit('change');
+    };
+    if (job.kind === 'file') {
+      return downloadFile({
+        url: job.url,
+        file: dl.file,
+        signal,
+        fetch: (url, { from, signal }) => this.request(url, { referer: job.referer, range: from > 0 ? [from, null] : null, signal }),
+        progress,
+        onRetry,
+        onNote: (note) => {
+          dl.note = note;
+          this.emit('change');
+        },
+      });
+    }
+    if (job.kind === 'youtube') return this.downloadYoutube(dl, job, signal, resumed, progress);
+    const net = this.net(job.referer);
+    const tracks = job.tracks.map((t) => ({
+      name: t.name,
+      parts: t.hls ? () => hlsParts(t.hls, net) : t.whole ? async () => [{ uri: t.whole, whole: true }] : async () => t.parts,
+    }));
+    return downloadTracks({ tracks, file: dl.file, net, signal, progress, onRetry });
   }
 
   // YouTube: its player plays the video in a hidden page while the app keeps
-  // what it receives (youtube.js); then ffmpeg joins video and audio.
-  downloadYoutube(v, dl, q) {
-    const abort = new AbortController();
-    dl.abort = abort;
+  // what it receives (youtube.js); then ffmpeg joins video and audio. A pause
+  // closes that page; going on starts the capture over (the player can't
+  // continue where it stopped), and the card says so.
+  async downloadYoutube(dl, job, signal, resumed, progress) {
+    if (!this.openHidden) throw new Error('This build cannot play YouTube in the background.');
     const dir = `${dl.file}.parts`;
-    const run = async () => {
-      if (!this.openHidden) throw new Error('This build cannot play YouTube in the background.');
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (resumed) {
+      dl.note = "YouTube's player can't continue where it stopped, so this download started over.";
+      dl.progress = 0;
+      dl.bytes = 0;
+    }
+    try {
       const { tracks } = await captureYoutube({
         open: async () => {
           const page = await this.openHidden();
           this.hidden.add(page.wc.id);
           return { wc: page.wc, close: () => (this.hidden.delete(page.wc.id), page.close()) };
         },
-        watchUrl: `${new URL(v.url).origin}/watch?v=${v.videoId}`,
-        videoId: v.videoId,
-        quality: q?.yt ?? null,
+        watchUrl: job.watchUrl,
+        videoId: job.videoId,
+        quality: job.yt,
         dir,
-        signal: abort.signal,
-        progress: (f, bytes) => {
-          dl.progress = f;
-          dl.bytes = bytes;
-          this.emit('change');
-        },
+        signal,
+        progress,
       });
-      await remux(tracks, dl.file);
-    };
-    run()
-      .finally(() => fs.rmSync(dir, { recursive: true, force: true }))
-      .then(
-        () => this.finish(dl, null),
-        (e) => this.finish(dl, e.message)
-      );
+      await remux(tracks, dl.file, signal);
+    } catch (e) {
+      if (signal.aborted) throw Object.assign(new Error('stopped'), { stopped: true });
+      throw e;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   onWillDownload(item, wc) {
     // The hidden page YouTube's player plays in never downloads anything.
     if (wc && this.hidden.has(wc.id)) return item.cancel();
-    const queue = this.pendingFiles.get(item.getURL());
-    const dl = queue?.shift();
-    if (queue && !queue.length) this.pendingFiles.delete(item.getURL());
-    if (!dl) {
-      // A download the page started by itself is never saved silently. A video
-      // is listed like any found video, to download with a click or a tool call.
-      const url = item.getURL();
-      const mime = item.getMimeType() || '';
-      item.cancel();
-      const isVideo = /^(video|audio)\//.test(mime) || PLAIN_EXT.test(new URL(url).pathname);
-      const page = this.pageOf(wc);
-      if (isVideo && isAdUrl(url)) return;
-      if (isVideo && page && !page.seen.has(url)) {
-        page.seen.add(url);
-        this.addVideo(page, { kind: 'file', url, mime: mime || null, size: item.getTotalBytes() || null, referer: page.wc.getURL(), canDownload: true, offeredByPage: true });
-      } else if (!isVideo) {
-        console.error('[safety] blocked a download the page started by itself:', url);
-      }
+    // The app fetches its own downloads itself (segments.js), so every download
+    // the browser starts was started by a page, and is never saved silently.
+    // A video is listed like any found video, to download with a click or a tool call.
+    const url = item.getURL();
+    const mime = item.getMimeType() || '';
+    item.cancel();
+    const isVideo = /^(video|audio)\//.test(mime) || PLAIN_EXT.test(new URL(url).pathname);
+    const page = this.pageOf(wc);
+    if (isVideo && isAdUrl(url)) return;
+    if (isVideo && page && !page.seen.has(url)) {
+      page.seen.add(url);
+      this.addVideo(page, { kind: 'file', url, mime: mime || null, size: item.getTotalBytes() || null, referer: page.wc.getURL(), canDownload: true, offeredByPage: true });
+    } else if (!isVideo) {
+      console.error('[safety] blocked a download the page started by itself:', url);
+    }
+  }
+
+  // --- Pause, resume, cancel ---
+  // pause: a running download stops at once and keeps what it has; a waiting
+  // one leaves the line. resume: a paused or failed one (Retry) goes back in
+  // line, or starts now when a place is free; a waiting one starts now (ahead
+  // of the line, even past "Downloads at once"). cancel: stops it and removes
+  // what it had fetched and the file that reserved its name.
+  pause(id) {
+    const dl = this.getDownload(id);
+    if (dl.state === 'queued') this.waiting = this.waiting.filter((d) => d !== dl);
+    else if (dl.state === 'downloading') dl.run?.abort.abort();
+    else if (dl.state !== 'paused') throw new Error(`Download ${id} is ${dl.state}; only a running or waiting download can be paused.`);
+    dl.state = 'paused';
+    dl.retry = null;
+    this.save();
+    this.emit('change');
+    this.startWaiting();
+    return dl;
+  }
+
+  resume(id) {
+    const dl = this.getDownload(id);
+    if (dl.state === 'queued') {
+      this.waiting = this.waiting.filter((d) => d !== dl);
+      this.start(dl);
+      return dl;
+    }
+    if (dl.state === 'downloading') return dl;
+    if (dl.state !== 'paused' && dl.state !== 'failed') throw new Error(`Download ${id} is ${dl.state}; only a paused, failed or waiting download can be resumed.`);
+    dl.state = 'queued';
+    dl.error = null;
+    this.waiting.push(dl);
+    this.startWaiting();
+    this.save();
+    this.emit('change');
+    return dl;
+  }
+
+  cancel(id) {
+    const dl = this.getDownload(id);
+    if (dl.state === 'done') throw new Error(`Download ${id} is already done; the file stays.`);
+    if (dl.state === 'cancelled') return dl;
+    this.waiting = this.waiting.filter((d) => d !== dl);
+    dl.run?.abort.abort();
+    dl.state = 'cancelled';
+    dl.retry = null;
+    dl.progress = 0;
+    dl.bytes = 0;
+    // The files go once the run has stopped writing them.
+    (dl.settled ?? Promise.resolve()).then(() => this.cleanup(dl));
+    this.save();
+    this.emit('change');
+    this.startWaiting();
+    return dl;
+  }
+
+  // What an unfinished download left on disk: the partial file, the parts
+  // folder and the (empty or half-made) file that reserved its name.
+  cleanup(dl) {
+    for (const f of [`${dl.file}.part`, `${dl.file}.parts`, dl.file]) fs.rmSync(f, { recursive: true, force: true });
+  }
+
+  finish(dl, run, error) {
+    if (dl.run !== run) return; // an older run, already replaced
+    dl.run = null;
+    dl.retry = null;
+    // Paused or cancelled on purpose: the state is already set.
+    if (dl.state === 'paused' || dl.state === 'cancelled') {
+      this.save();
+      this.emit('change');
+      this.startWaiting();
       return;
     }
-    item.setSavePath(dl.file);
-    item.on('updated', () => {
-      dl.bytes = item.getReceivedBytes();
-      const total = item.getTotalBytes();
-      dl.progress = total ? dl.bytes / total : 0;
-      this.emit('change');
-    });
-    item.once('done', (_e, state) => this.finish(dl, state === 'completed' ? null : `Download ${state}.`));
-  }
-
-  downloadStream(v, dl, q) {
-    const net = this.net(v.referer);
-    const tracks =
-      v.kind === 'hls'
-        ? [
-            { name: 'video', parts: () => hlsParts(q.streamUrl, net) },
-            ...(q.audioUrl ? [{ name: 'audio', parts: () => hlsParts(q.audioUrl, net) }] : []),
-          ]
-        : v.kind === 'pieces'
-          ? // Whole files, fetched in ranges; the address the player used last.
-            q.files.map((f, i) => ({ name: i === 0 ? 'video' : 'audio', parts: async () => [{ uri: f.url, whole: true }] }))
-          : q.reps.map((r, i) => ({ name: i === 0 ? 'video' : 'audio', parts: async () => r.parts }));
-    const abort = new AbortController();
-    dl.abort = abort;
-    downloadTracks({
-      tracks,
-      file: dl.file,
-      net,
-      signal: abort.signal,
-      progress: (f, bytes) => {
-        dl.progress = f;
-        dl.bytes = bytes;
-        this.emit('change');
-      },
-    }).then(
-      () => this.finish(dl, null),
-      (e) => this.finish(dl, e.message)
-    );
-  }
-
-  finish(dl, error) {
-    delete dl.abort;
     // A thumbnail that came while it downloaded.
     const v = this.videos.get(dl.videoId);
     if (!dl.thumb) dl.thumb = v?.thumb ?? null;
     if (!dl.duration) dl.duration = v?.duration ?? null;
     dl.finishedAt = new Date().toISOString();
     if (error) {
+      // What was fetched stays, so Retry goes on from there.
       dl.state = 'failed';
       dl.error = error;
     } else {
@@ -1430,9 +1533,52 @@ export class Core extends EventEmitter {
         dl.bytes = fs.statSync(dl.file).size;
       } catch {}
     }
+    this.save();
     this.emit('change');
     this.emit('download-finished', dl);
     this.startWaiting();
+  }
+
+  // --- Unfinished downloads across a restart ---
+  // Every one that isn't done or cancelled, written at each change of state
+  // (not of progress: what a download has is on disk). They come back paused.
+  save() {
+    if (!this.store) return;
+    const keep = [...this.downloads.values()].filter((d) => d.state !== 'done' && d.state !== 'cancelled' && d.job);
+    const list = keep.map(({ run, settled, retry, ...d }) => ({ ...d, state: 'paused' }));
+    try {
+      fs.mkdirSync(path.dirname(this.store), { recursive: true });
+      const tmp = `${this.store}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(list));
+      fs.renameSync(tmp, this.store);
+    } catch (e) {
+      console.error('[downloads] could not save the unfinished downloads:', e.message);
+    }
+  }
+
+  restore() {
+    if (!this.store) return;
+    let list = [];
+    try {
+      list = JSON.parse(fs.readFileSync(this.store, 'utf8'));
+    } catch {
+      return;
+    }
+    for (const d of Array.isArray(list) ? list : []) {
+      if (!d?.id || !d.job || !d.file) continue;
+      // Its video was on a page of the last run: video ids start again, so it belongs to none.
+      const dl = { ...d, videoId: null, state: 'paused', error: null };
+      if (d.job.kind === 'youtube') Object.assign(dl, { bytes: 0, progress: 0 });
+      else dl.bytes = d.job.kind === 'file' ? (fs.existsSync(`${d.file}.part`) ? fs.statSync(`${d.file}.part`).size : 0) : partsDone(d.file);
+      if (!fs.existsSync(d.file)) {
+        try {
+          fs.mkdirSync(path.dirname(d.file), { recursive: true });
+          fs.writeFileSync(d.file, ''); // keep the name reserved
+        } catch {}
+      }
+      this.downloads.set(dl.id, dl);
+      this.nextDownload = Math.max(this.nextDownload, Number(String(dl.id).slice(1)) + 1 || 1);
+    }
   }
 
   getDownload(id) {
@@ -1445,22 +1591,24 @@ export class Core extends EventEmitter {
     return [...this.downloads.values()];
   }
 
-  // Resolves once the download is no longer running, or after timeoutMs.
+  // Resolves once the download is not running or waiting any more (done,
+  // failed, paused or cancelled), or after timeoutMs.
   waitForDownload(id, timeoutMs) {
     const dl = this.getDownload(id);
-    if (dl.state === 'done' || dl.state === 'failed' || timeoutMs <= 0) return Promise.resolve(dl);
+    const busy = () => dl.state === 'queued' || dl.state === 'downloading';
+    if (!busy() || timeoutMs <= 0) return Promise.resolve(dl);
     return new Promise((resolve) => {
-      const done = (d) => {
-        if (d.id !== id) return;
+      const check = () => {
+        if (busy()) return;
         clearTimeout(t);
-        this.off('download-finished', done);
-        resolve(d);
+        this.off('change', check);
+        resolve(dl);
       };
       const t = setTimeout(() => {
-        this.off('download-finished', done);
+        this.off('change', check);
         resolve(dl);
       }, timeoutMs);
-      this.on('download-finished', done);
+      this.on('change', check);
     });
   }
 }

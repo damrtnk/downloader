@@ -28,6 +28,8 @@ export async function startMcp(api) {
         'DRM-protected and encrypted streams are refused on purpose. ' +
         'An entry of kind "pieces" is a file the page\'s player fetches by script, often in pieces (sometimes a video file and an audio file side by side); it downloads as one MP4. ' +
         'An entry of kind "youtube" is a YouTube video: downloading it plays it in a hidden page with YouTube\'s own player (sound off, sped up) and keeps what the player receives, so it takes a while (about 10 seconds per minute of video, sometimes more); by default at the default quality from Settings (or the nearest lower one the player offers). ' +
+        'pause_download, resume_download and cancel_download control a download; a paused one keeps what it has and goes on from there (also after the app restarts: unfinished downloads come back paused). ' +
+        'A dropped connection is tried again by itself a few times; then the state is "failed" and resume_download tries again from where it stopped. ' +
         'list_downloads lists past downloads (the window\'s too), newest first, with their paths. ' +
         'An entry of kind "unsupported" means the page plays a video whose format the app cannot read yet; it cannot be downloaded.',
     }
@@ -131,7 +133,9 @@ export async function startMcp(api) {
     'download_status',
     {
       title: 'Download status',
-      description: 'Progress of one download (state: queued, downloading, done or failed; file path when done), or of all downloads if no id is given.',
+      description:
+        'Progress of one download, or of all downloads if no id is given. state: queued (waiting for its turn), downloading, paused, failed (error says why; resume_download retries), cancelled or done (file is the saved file). ' +
+        'note: a retry under way, or that it had to start over. wait_seconds waits until it is no longer queued or downloading.',
       inputSchema: {
         download_id: z.string().optional().describe('The id from download_video, e.g. "d1"'),
         wait_seconds: z.number().min(0).max(600).default(0).describe('Wait up to this long for the download to finish (default 0)'),
@@ -147,6 +151,28 @@ export async function startMcp(api) {
       }
     }
   );
+
+  // Pause, resume, cancel: one tool each, the same answer as download_status.
+  const control = (name, title, description, action) =>
+    server.registerTool(
+      name,
+      { title, description, inputSchema: { download_id: z.string().describe('The id from download_video or download_status, e.g. "d1"') } },
+      async ({ download_id }) => {
+        try {
+          return json(api.publicDownload(core[action](download_id)));
+        } catch (e) {
+          return fail(e.message);
+        }
+      }
+    );
+  control('pause_download', 'Pause a download', 'Pause a running or queued download. It keeps what it has fetched; resume_download goes on from there.', 'pause');
+  control(
+    'resume_download',
+    'Resume or retry a download',
+    'Resume a paused download, or retry a failed one, from where it stopped (it waits for its turn if others are running). A queued download starts now. YouTube downloads start over.',
+    'resume'
+  );
+  control('cancel_download', 'Cancel a download', 'Stop a download for good and delete what it had fetched. A finished download is not touched.', 'cancel');
 
   server.registerTool(
     'list_downloads',

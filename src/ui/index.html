@@ -122,9 +122,24 @@
     button.download { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; }
     button.download svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
     .dl { font-size: 12px; margin-top: 8px; overflow-wrap: anywhere; }
-    .dl.wait { color: var(--muted); }
+    .dl.wait, .dl.off { color: var(--muted); }
     .dl .bar { height: 4px; margin-bottom: 5px; border-radius: 2px; background: var(--soft); overflow: hidden; }
     .dl .bar i { display: block; height: 100%; border-radius: 2px; background: var(--ink); transition: width .2s; }
+    .dl .bar.paused i { background: var(--faint); }
+    /* A download's line: what it does, then its buttons (pause, resume, retry, cancel). */
+    .dl .row { display: flex; align-items: center; gap: 6px; }
+    .dl .row .txt { flex: 1; min-width: 0; }
+    .dl .note { margin-top: 4px; color: var(--muted); }
+    .dl.retrying .note { color: var(--err); }
+    .dl button.ctl { flex: none; height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 600; background: var(--soft); color: var(--text); }
+    .dl button.ctl:hover { background: var(--soft-hover); }
+    .dl button.ctl.main { background: var(--ink); color: var(--ink-text); }
+    .dl button.ctl.main:hover { opacity: .85; }
+    #dl-running:empty { display: none; }
+    #dl-running { margin-bottom: 12px; }
+    #dl-running h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    #dl-running .run { padding: 8px 10px; margin-bottom: 6px; border: 1px solid var(--card-line); border-radius: 8px; background: var(--card); font-size: 12px; }
+    #dl-running .run .name { word-break: break-all; }
     .ok { color: var(--ok); }
     .row { display: flex; gap: 8px; }
     select { height: 32px; border: 1px solid var(--input-line); border-radius: 6px; padding: 0 6px; font: inherit; color: var(--text); background: var(--input); }
@@ -352,6 +367,7 @@
         <div id="hist-downloads">
           <p class="hist-off" id="dl-off" hidden><span>History is off: new downloads aren't added.</span><button type="button" class="soft" data-settings>Settings</button></p>
           <div class="hist-bar"><span class="count" id="dl-count"></span><button type="button" class="soft small" id="dl-clear" disabled>Clear all</button></div>
+          <div id="dl-running" aria-label="Downloads in progress"></div>
           <div id="dl-list"></div>
         </div>
         <div id="hist-pages" hidden>

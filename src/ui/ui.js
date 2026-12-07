@@ -118,14 +118,39 @@ function describe(v) {
   return parts.join(' · ');
 }
 
-const dlLine = (d) =>
-  d.state === 'done'
-    ? `<div class="dl ok">Saved: ${esc(d.file)}</div>`
-    : d.state === 'failed'
-      ? `<div class="dl err">Failed: ${esc(d.error)}</div>`
-      : d.state === 'queued'
-        ? '<div class="dl wait">Waiting: starts when another download ends</div>'
-        : `<div class="dl"><div class="bar"><i style="width:${Math.round(d.progress * 100)}%"></i></div>Downloading… ${Math.round(d.progress * 100)} % (${d.size_mb} MB)</div>`;
+// A download's line on its card (and under "Other downloads", and in History
+// while it isn't done): what it does now, and its buttons.
+const ctl = (d, act, label, main = false) =>
+  `<button type="button" class="ctl${main ? ' main' : ''}" data-dl="${esc(d.id)}" data-ctl="${act}" title="${esc(label)}">${esc(label)}</button>`;
+function dlLine(d) {
+  const pct = Math.round(d.progress * 100);
+  const bar = (cls = '') => `<div class="bar${cls ? ` ${cls}` : ''}"><i style="width:${pct}%"></i></div>`;
+  const row = (text, ...buttons) => `<div class="row"><span class="txt">${text}</span>${buttons.join('')}</div>`;
+  const note = d.note ? `<div class="note">${esc(d.note)}</div>` : '';
+  const size = d.size_mb ? ` (${d.size_mb} MB)` : '';
+  switch (d.state) {
+    case 'done':
+      return `<div class="dl ok">Saved: ${esc(d.file)}</div>`;
+    case 'cancelled':
+      return '<div class="dl off" data-state="cancelled">Cancelled. The partial file was deleted.</div>';
+    case 'failed':
+      return `<div class="dl err" data-state="failed">${row(`Failed: ${esc(d.error)}`, ctl(d, 'resume', 'Retry', true), ctl(d, 'cancel', 'Cancel'))}</div>`;
+    case 'queued':
+      return `<div class="dl wait" data-state="queued">${row('Waiting: starts when another download ends', ctl(d, 'resume', 'Start now'), ctl(d, 'cancel', 'Cancel'))}</div>`;
+    case 'paused':
+      return `<div class="dl" data-state="paused">${bar('paused')}${row(`Paused at ${pct} %${esc(size)}`, ctl(d, 'resume', 'Resume', true), ctl(d, 'cancel', 'Cancel'))}${note}</div>`;
+    default:
+      return `<div class="dl${d.note && /^Connection lost/.test(d.note) ? ' retrying' : ''}" data-state="downloading">${bar()}${row(`Downloading… ${pct} %${esc(size || ' (0 MB)')}`, ctl(d, 'pause', 'Pause'), ctl(d, 'cancel', 'Cancel'))}${note}</div>`;
+  }
+}
+
+// The buttons on a download's line, wherever it shows.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-dl]');
+  if (!b) return;
+  e.stopPropagation();
+  window.api.controlDownload(b.dataset.dl, b.dataset.ctl);
+});
 
 // Rewrites a part of the panel only when it changed, so a click is never lost
 // to a refresh while other downloads report progress.
@@ -298,6 +323,7 @@ function render(s) {
   renderBar(s);
   renderSettings(s.settings);
   if (view === 'hist') loadHistory(false);
+  renderRunning(s);
   // A tab switch always shows that tab's address; otherwise the bar is left alone while you type in it.
   if (s.tab !== shownTab || document.activeElement !== $('#url')) $('#url').value = s.url && s.url !== 'about:blank' ? s.url : '';
   shownTab = s.tab;
@@ -386,6 +412,7 @@ for (const list of [$('#list'), $('#morelist')]) {
   list.addEventListener('click', (e) => {
     const button = e.target.closest('button');
     if (!button) return;
+    if (button.dataset.dl) return; // a download's own buttons (above)
     if (button.dataset.rename) return startRename(button.dataset.rename);
     const id = button.dataset.id;
     if (!id) return;
@@ -459,6 +486,18 @@ $('#hist-tabs').addEventListener('click', (e) => {
   if (b) showHistTab(b.dataset.tab);
 });
 for (const b of document.querySelectorAll('#hist [data-settings]')) b.addEventListener('click', () => showView('settings'));
+
+// Downloads that aren't done yet, at the top of History's Downloads, with
+// the same buttons as on their cards.
+function renderRunning(s) {
+  const busy = s.downloads.filter((d) => d.state !== 'done' && d.state !== 'cancelled');
+  setHtml(
+    $('#dl-running'),
+    busy.length
+      ? `<h3>In progress</h3>${busy.map((d) => `<div class="run" data-testid="run-${esc(d.id)}"><div class="name">${esc(d.name)}</div>${dlLine(d)}</div>`).join('')}`
+      : ''
+  );
+}
 
 // Downloads: every finished one, newest first.
 let dlEntries = [];

@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   navigate: (url) => ipcRenderer.invoke('navigate', url),
   download: (id, quality, name) => ipcRenderer.invoke('download', id, quality, name),
+  controlDownload: (id, action) => ipcRenderer.invoke('download-control', id, action),
   thumbnail: (id) => ipcRenderer.invoke('thumbnail', id),
   siteIcon: (host) => ipcRenderer.invoke('site-icon', host),
   safeName: (name, ext) => ipcRenderer.invoke('safe-name', name, ext),

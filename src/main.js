@@ -99,6 +99,8 @@ function publicDownload(d) {
     folder: path.dirname(d.file),
     folder_created: !!d.folderCreated,
     error: d.error,
+    // What the card says besides the state: a retry under way, or that it started over.
+    note: d.retry || d.note || null,
   };
 }
 
@@ -170,6 +172,9 @@ app.whenReady().then(async () => {
     },
     openHidden,
     thumbnails: SHOW,
+    // Unfinished downloads come back paused after a restart; the window and an
+    // agent keep separate lists, also when they share a profile folder.
+    store: path.join(app.getPath('userData'), MCP ? 'unfinished-agent.json' : 'unfinished.json'),
   });
 
   // History (history.js). Downloads: one list for the window and the agent, in a
@@ -294,7 +299,7 @@ app.whenReady().then(async () => {
       // For the window's cards: whether a video has a thumbnail, and its site's
       // icon (both fetched by id with the thumbnail / site-icon calls).
       cards: Object.fromEntries(listed.map((v) => [v.id, { thumb: !!v.thumb, icon: iconFor(v.pageUrl) }])),
-      can_clear: listed.length > 0 || core.listDownloads().some((d) => d.state === 'done' || d.state === 'failed'),
+      can_clear: listed.length > 0 || core.listDownloads().some((d) => ['done', 'failed', 'cancelled'].includes(d.state)),
       downloads: core.listDownloads().map(publicDownload),
       tabs: MCP ? null : tabs.map(tabState),
       tab: current.id,
@@ -579,6 +584,15 @@ app.whenReady().then(async () => {
       return publicDownload(core.download(id, { quality, name: typeof name === 'string' ? name : undefined }));
     } catch (e) {
       return { error: e.message };
+    }
+  });
+  // Pause, resume (also Retry and "Start now") and cancel, from a card or History.
+  ipcMain.handle('download-control', (e, id, action) => {
+    if (!fromUi(e) || !['pause', 'resume', 'cancel'].includes(action)) return null;
+    try {
+      return publicDownload(core[action](String(id)));
+    } catch (err) {
+      return { error: err.message };
     }
   });
   ipcMain.handle('state', (e) => (fromUi(e) ? state() : null));
