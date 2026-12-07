@@ -1,6 +1,6 @@
 // 2.23: agent first. Each agent's line (no app); the command line `get` and
 // `list` against the local test site (exit codes, one JSON line, History);
-// download_video with page_url over MCP; the Settings card "Use from an agent"
+// download_video with page_url over MCP; an agent started with no screen; the Settings card "Use from an agent"
 // with this copy's real command (screenshots in .proof/2.23/).
 
 import assert from 'node:assert/strict';
@@ -162,6 +162,21 @@ export async function run() {
       check(`download_video with neither says what to give: "${none.data}"`, () => assert.ok(none.isError && /video_id/.test(none.data)));
     } finally {
       await agent.client.close();
+    }
+
+    // --- No screen: a client that passes only a few environment variables (the
+    // MCP SDK's default, like the MCP Inspector) gives no DISPLAY on Linux ---
+    if (process.platform === 'linux') {
+      const bare = await connect({ DISPLAY: undefined, WAYLAND_DISPLAY: undefined, XAUTHORITY: undefined });
+      try {
+        const d = await bare.once('download_video', { page_url: site.url, wait_seconds: 30 });
+        const shot = await bare.once('screenshot', {});
+        check(`with no DISPLAY or WAYLAND_DISPLAY the agent starts (headless), downloads (${d.data.state}) and takes a screenshot (${shot.data.data ? Buffer.from(shot.data.data, 'base64').length : 0} bytes)`, () =>
+          assert.ok(d.data.state === 'done' && shot.data.type === 'image' && Buffer.from(shot.data.data, 'base64').length > 5000)
+        );
+      } finally {
+        await bare.client.close();
+      }
     }
 
     // --- The Settings card ---

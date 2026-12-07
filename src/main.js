@@ -44,6 +44,9 @@ if (process.env.DOWNLOADER_PROFILE) app.setPath('userData', process.env.DOWNLOAD
 
 // Every page runs in Chromium's sandbox, with no access to Node.js or the computer.
 app.enableSandbox();
+// Started with no screen (start.cjs): no GPU either.
+if (app.commandLine.getSwitchValue('ozone-platform') === 'headless') app.disableHardwareAcceleration();
+
 
 // The app never opens pages without the sandbox. The AppImage's launcher adds
 // --no-sandbox by itself where the system blocks the sandbox (Ubuntu 24.04 and

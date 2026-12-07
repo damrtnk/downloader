@@ -4,7 +4,7 @@
   "description": "Agent-first video downloader: a desktop app with a built-in browser, driven over MCP.",
   "license": "MIT",
   "type": "module",
-  "main": "src/main.js",
+  "main": "src/start.cjs",
   "scripts": {
     "start": "electron .",
     "mcp": "electron . --mcp",
