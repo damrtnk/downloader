@@ -270,6 +270,44 @@ export async function run() {
     );
     await windowShot(app, cardsUrl, path.join(shots, 'cleared-dark.png'));
 
+    // A video under a consent-like dialog the page's own hit test sees through
+    // (pointer-events: none, magenta): the card never pictures the dialog (a
+    // picture of it would be almost all magenta; the test video's color bars
+    // have one magenta bar of seven); it gets a frame of the video's own instead.
+    const coveredUrl = `${site.url}cards/covered.html`;
+    await ui.fill('#url', coveredUrl);
+    await ui.press('#url', 'Enter');
+    const coveredPic = async () =>
+      ui.evaluate(() => {
+        const img = document.querySelector('#list .item img.shot');
+        if (document.querySelectorAll('#list .item').length !== 1 || !img?.naturalWidth) return null;
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const g = c.getContext('2d');
+        g.drawImage(img, 0, 0);
+        const d = g.getImageData(0, 0, c.width, c.height).data;
+        const set = new Set();
+        let magenta = 0;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4 * 7, n++) {
+          set.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
+          if (d[i] > 180 && d[i + 1] < 90 && d[i + 2] > 180) magenta++;
+        }
+        return { colors: set.size, magenta: Math.round((100 * magenta) / n), width: c.width };
+      });
+    const tc = Date.now();
+    let cp = null;
+    for (let i = 0; i < 100 && !cp; i++) {
+      await sleep(200);
+      cp = await coveredPic();
+    }
+    const coveredLog = app.log.filter((l) => /\[thumbs\]/.test(l));
+    await windowShot(app, coveredUrl, path.join(shots, 'cards-covered-dark.png'));
+    check(`a video under a dialog the page's hit test sees through: the card shows a frame of the video, not the dialog (${cp ? `${cp.colors} colors, ${cp.magenta} % magenta, ${cp.width} px wide` : 'no picture'}; within ${((Date.now() - tc) / 1000).toFixed(1)} s)`, () =>
+      assert.ok(cp && cp.colors > 10 && cp.magenta < 40 && cp.width <= 256, JSON.stringify({ cp, coveredLog }))
+    );
+
     // A stream with two qualities: a quality other than the default shows in the name, and the file has it.
     await ui.fill('#url', site.url);
     await ui.press('#url', 'Enter');
@@ -346,8 +384,8 @@ export async function run() {
     check(`agent: name "LPT1" into a new absolute folder saves ${path.relative(agent.tmp, dl.file)}`, () => assert.ok(dl.state === 'done' && dl.file === path.join(abs, '_LPT1.mp4') && dl.folder_created === true));
     const bad = await call('download_video', { video_id: main.id, folder: '../outside' });
     check(`agent: a folder that climbs out of the download folder is refused: "${bad.data}"`, () => assert.ok(bad.isError && /leaves the download folder/.test(bad.data) && !fs.existsSync(path.join(agent.tmp, 'outside'))));
-    check('screenshots: .proof/2.21/cards-{light,rename-light,saved-light,saved-dark,index-dark,index-light}.png, cleared-dark.png', () =>
-      assert.ok(['cards-light', 'cards-rename-light', 'cards-saved-light', 'cards-saved-dark', 'cleared-dark', 'cards-index-dark', 'cards-index-light'].every((f) => fs.existsSync(path.join(shots, `${f}.png`))))
+    check('screenshots: .proof/2.21/cards-{light,rename-light,saved-light,saved-dark,covered-dark,index-dark,index-light}.png, cleared-dark.png', () =>
+      assert.ok(['cards-light', 'cards-rename-light', 'cards-saved-light', 'cards-saved-dark', 'cleared-dark', 'cards-covered-dark', 'cards-index-dark', 'cards-index-light'].every((f) => fs.existsSync(path.join(shots, `${f}.png`))))
     );
   } finally {
     if (agent) {

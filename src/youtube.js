@@ -50,6 +50,75 @@ export function isGoogleVideo(url) {
   }
 }
 
+// A picture of a video on YouTube's image server (i.ytimg.com, i9.ytimg.com):
+// the poster the player shows, the og:image of the watch page. Static images,
+// never a videoplayback request.
+const YT_IMAGE = /^https:\/\/i\d*\.ytimg\.com(:\d+)?\/(vi|vi_webp)\/([\w-]{11})\/([\w-]+)\.(jpg|webp)(\?|$)/i;
+export function isYoutubeImage(url, id) {
+  const m = YT_IMAGE.exec(String(url));
+  return !!m && m[3] === id && !isGoogleVideo(url);
+}
+// Bigger pictures first, by YouTube's names for them; JPEG before WebP.
+const IMAGE_RANK = ['maxresdefault', 'sddefault', 'hq720', 'hqdefault', 'mqdefault', 'default'];
+const imageRank = (url) => {
+  const m = YT_IMAGE.exec(url);
+  const i = IMAGE_RANK.indexOf(m[4]);
+  return (i < 0 ? IMAGE_RANK.length : i) * 2 + (m[5].toLowerCase() === 'webp' ? 1 : 0);
+};
+
+// Runs in the watch page: the pictures of this video its markup names (the
+// og:image, the thumbnailUrl, the player response's thumbnails). Only strings come back.
+const NAMED_IMAGES = (id) => `(() => {
+  const out = [];
+  const add = (u) => { if (typeof u === 'string' && u.length < 2000) out.push(u); };
+  add(document.querySelector('meta[property="og:image"]')?.content);
+  add(document.querySelector('link[itemprop="thumbnailUrl"]')?.href);
+  add(document.querySelector('meta[name="twitter:image"]')?.content);
+  try {
+    const d = window.ytInitialPlayerResponse?.videoDetails;
+    if (d?.videoId === ${JSON.stringify(id)}) for (const t of [...(d.thumbnail?.thumbnails || [])].reverse()) add(t.url);
+  } catch {}
+  return out.slice(0, 20);
+})()`;
+
+// The card's picture for a YouTube video when the player can't be pictured
+// (a consent dialog over it): the video's picture on YouTube's image server.
+// First the one the page has already loaded (the player's poster; read from
+// the page's own resources over the DevTools protocol, no request), else the
+// one its markup names, fetched with fetch(url) (the page's session). accept(buf)
+// says whether a picture is usable (decodes); the first usable one is returned,
+// else null. Never anything on googlevideo.com.
+export async function pageImage(wc, id, { fetch, accept }) {
+  const named = await Promise.race([wc.mainFrame.executeJavaScript(NAMED_IMAGES(id)).catch(() => []), new Promise((r) => setTimeout(() => r([]), 3000))]);
+  const names = (Array.isArray(named) ? named : []).filter((u) => isYoutubeImage(u, id));
+  try {
+    cdp(wc);
+    const send = (method, params) => wc.debugger.sendCommand(method, params);
+    await send('Page.enable');
+    const { frameTree } = await send('Page.getResourceTree');
+    const loaded = frameTree.resources.filter((r) => r.type === 'Image' && !r.failed && !r.canceled && isYoutubeImage(r.url, id));
+    // The one the markup names first, then the biggest.
+    loaded.sort((a, b) => names.includes(b.url) - names.includes(a.url) || imageRank(a.url) - imageRank(b.url));
+    for (const r of loaded.slice(0, 5)) {
+      try {
+        const c = await send('Page.getResourceContent', { frameId: frameTree.frame.id, url: r.url });
+        const buf = Buffer.from(c.content, c.base64Encoded ? 'base64' : 'utf8');
+        if (accept(buf)) return { buf, url: r.url, from: 'page' };
+      } catch {}
+    }
+  } catch (e) {
+    if (process.env.DOWNLOADER_DEBUG) console.error('[youtube] page resources not read:', e.message);
+  }
+  for (const url of [...new Set(names)].sort((a, b) => imageRank(a) - imageRank(b)).slice(0, 3)) {
+    if (isGoogleVideo(url)) continue; // never: isYoutubeImage already says so
+    try {
+      const buf = await fetch(url);
+      if (buf && accept(buf)) return { buf, url, from: 'fetched' };
+    } catch {}
+  }
+  return null;
+}
+
 // YouTube's quality names, as the player's own menu labels them.
 const QUALITY = { highres: 4320, hd2880: 2880, hd2160: 2160, hd1440: 1440, hd1080: 1080, hd720: 720, large: 480, medium: 360, small: 240, tiny: 144 };
 

@@ -15,7 +15,7 @@ import ffmpegPath from 'ffmpeg-static';
 import { build, serve, DURATION } from './fixtures.mjs';
 import { connect, probe } from './mcp.test.mjs';
 import { launch, windowShot, pageSession } from './gui.test.mjs';
-import { buildYoutube, serveYoutube, YT_ID, AD_ID, YT_SWITCHES, umpPart, umpVarint, segmentParts, formatInitPb } from './youtube-standin.mjs';
+import { buildYoutube, serveYoutube, YT_ID, AD_ID, YT_SWITCHES, umpPart, umpVarint, segmentParts, formatInitPb, POSTER_GREEN, OG_RED } from './youtube-standin.mjs';
 import { readAnswer, umpParts } from '../src/ump.js';
 import { youtubeId } from '../src/youtube.js';
 
@@ -157,8 +157,59 @@ export async function run() {
     check(`360p from the menu saves ${probe(saved360).video?.height}p; the quality YouTube keeps for every tab is put back after (${pref})`, () =>
       assert.ok(probe(saved360).video?.height === 360 && pref === null)
     );
-    check('screenshots saved: .proof/2.16/agent-standin.png, window-found.png, window-downloading.png, window-downloaded.png', () =>
-      assert.ok(['agent-standin', 'window-found', 'window-downloading', 'window-downloaded'].every((f) => fs.existsSync(path.join(proof, `${f}.png`))))
+    watch.close();
+
+    // 2.21: a consent dialog over the player (YouTube's EU one, which the
+    // page's own hit test sees through while it opens): the card never shows
+    // the dialog. Its picture is the video's picture on YouTube's image
+    // server: the poster the page has loaded (read from the page, no request
+    // of the app's own; its black bars cut off), else the og:image, fetched.
+    // Nothing goes to googlevideo.com but the player's own POSTs.
+    const ytPicture = async (url, shot) => {
+      const imgBefore = yt.requests.length;
+      const gvStart = gvRequests().length;
+      await page.fill('#url', url);
+      await page.press('#url', 'Enter');
+      for (let i = 0; i < 100 && (await page.evaluate(() => window.api.state().then((s) => s.url))) !== url; i++) await page.waitForTimeout(200);
+      let px = null;
+      for (let i = 0; i < 100 && !px; i++) {
+        await page.waitForTimeout(200);
+        px = await page.evaluate(() => {
+          const img = document.querySelector('#list .item img.shot');
+          if (!img?.naturalWidth) return null;
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          const g = c.getContext('2d');
+          g.drawImage(img, 0, 0);
+          const at = (x, y) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)];
+          return { w: c.width, h: c.height, mid: at(c.width >> 1, c.height >> 1), top: at(c.width >> 1, 2), bottom: at(c.width >> 1, c.height - 3) };
+        });
+      }
+      await windowShot(app, url, path.join(root, '.proof/2.21', shot));
+      const imgs = yt.requests.slice(imgBefore).filter((r) => r.host === 'i.ytimg.com');
+      const gvOther = gvRequests().slice(gvStart).filter((r) => r.method !== 'POST' || r.dest !== 'empty');
+      return { px, imgs, gvOther, gvAll: gvRequests().length - gvStart };
+    };
+    const near = (a, b) => !!a && a.every((c, i) => Math.abs(c - b[i]) < 40);
+    const show = (p) => (p ? `${p.w}x${p.h}, middle ${p.mid.join(',')}, top ${p.top.join(',')}, bottom ${p.bottom.join(',')}` : 'none');
+    const loaded = await ytPicture(`${yt.watchUrl}&consent=1&poster=1`, 'youtube-consent-poster.png');
+    check(`YouTube with a consent dialog over the player: the card shows the poster the page loaded, bars cut off (${show(loaded.px)}; poster ${POSTER_GREEN.join(',')}); i.ytimg.com got ${loaded.imgs.length} request (${loaded.imgs.map((r) => `${r.path} for the page's ${r.dest}`).join(', ')}); googlevideo.com: ${loaded.gvAll} requests, ${loaded.gvOther.length} not the player's`, () =>
+      assert.ok(
+        loaded.px && near(loaded.px.mid, POSTER_GREEN) && near(loaded.px.top, POSTER_GREEN) && near(loaded.px.bottom, POSTER_GREEN) && Math.abs(loaded.px.w / loaded.px.h - 16 / 9) < 0.05 &&
+          loaded.imgs.length === 1 && loaded.imgs[0].path.endsWith('/hqdefault.jpg') && loaded.imgs[0].dest === 'image' && !loaded.gvOther.length,
+        JSON.stringify(loaded)
+      )
+    );
+    const named = await ytPicture(`${yt.watchUrl}&consent=1`, 'youtube-consent-named.png');
+    check(`the same without a loaded poster: the card shows the og:image the page names (${show(named.px)}; og:image ${OG_RED.join(',')}), fetched once (${named.imgs.map((r) => `${r.method} ${r.path}`).join(', ')}); googlevideo.com: ${named.gvAll} requests, ${named.gvOther.length} not the player's`, () =>
+      assert.ok(named.px && near(named.px.mid, OG_RED) && named.imgs.length === 1 && named.imgs[0].path.endsWith('/maxresdefault.jpg') && !named.gvOther.length, JSON.stringify(named))
+    );
+    check('screenshots saved: .proof/2.16/agent-standin.png, window-found.png, window-downloading.png, window-downloaded.png; .proof/2.21/youtube-consent-{poster,named}.png', () =>
+      assert.ok(
+        ['agent-standin', 'window-found', 'window-downloading', 'window-downloaded'].every((f) => fs.existsSync(path.join(proof, `${f}.png`))) &&
+          ['youtube-consent-poster', 'youtube-consent-named'].every((f) => fs.existsSync(path.join(root, '.proof/2.21', `${f}.png`)))
+      )
     );
   } finally {
     await app.browser.close().catch(() => {});

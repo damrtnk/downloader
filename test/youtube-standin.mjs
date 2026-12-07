@@ -9,6 +9,12 @@
 // HSTS preload list) with a self-signed certificate: the app runs with
 // --ignore-certificate-errors and the host names mapped to this machine.
 //
+// ?consent=1 adds a consent-like dialog over the player (layers with
+// pointer-events: none, like YouTube's EU dialog while it opens) and an
+// og:image naming maxresdefault.jpg on the i.ytimg.com stand-in (solid red,
+// 16:9); &poster=1 also shows the player's poster, hqdefault.jpg (green, 4:3
+// with black bars, like YouTube's), as a CSS background the page loads.
+//
 // ima/ (on the plain test site): a page whose <video> plays a pre-roll from
 // the googlevideo.com stand-in by a plain GET (as Google IMA does on Al
 // Jazeera), next to the page's own HLS stream. The pre-roll must never be listed.
@@ -17,14 +23,20 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
+import ffmpegPath from 'ffmpeg-static';
 import { HOST_RULES } from './fixtures.mjs';
 
 export const YT_ID = 'StandIn_v01';
 export const AD_ID = 'adVideo0001';
 const YT_HOST = 'www.youtube.com';
 const GV_HOST = 'rr1---sn-standin.googlevideo.com';
-// The app's switches for these tests: the ad hosts (fixtures.mjs) plus the two YouTube hosts.
-export const YT_SWITCHES = [`${HOST_RULES},MAP ${YT_HOST} 127.0.0.1,MAP ${GV_HOST} 127.0.0.1`, '--ignore-certificate-errors'];
+const IMG_HOST = 'i.ytimg.com';
+// The app's switches for these tests: the ad hosts (fixtures.mjs) plus the three YouTube hosts.
+export const YT_SWITCHES = [`${HOST_RULES},MAP ${YT_HOST} 127.0.0.1,MAP ${GV_HOST} 127.0.0.1,MAP ${IMG_HOST} 127.0.0.1`, '--ignore-certificate-errors'];
+// The colors of the stand-in's pictures of the video (RGB).
+export const POSTER_GREEN = [48, 192, 96];
+export const OG_RED = [208, 48, 48];
+const hex = (rgb) => rgb.map((c) => c.toString(16).padStart(2, '0')).join('');
 
 // itag -> the DASH test files it is made of.
 const FORMATS = {
@@ -176,14 +188,18 @@ const PLAYER = String.raw`(() => {
 
 export function buildYoutube(dir) {
   const yt = path.join(dir, 'youtube');
-  if (fs.existsSync(path.join(yt, 'cert.pem')) && fs.existsSync(path.join(dir, 'ima/index.html'))) return;
+  if (fs.existsSync(path.join(yt, 'cert.pem')) && fs.existsSync(path.join(yt, 'hqdefault.jpg')) && fs.existsSync(path.join(dir, 'ima/index.html'))) return;
   fs.mkdirSync(yt, { recursive: true });
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(yt, 'key.pem'), '-out', path.join(yt, 'cert.pem'), '-days', '3650', '-subj', '/CN=standin', '-addext', `subjectAltName=DNS:${YT_HOST},DNS:${GV_HOST}`], { stdio: 'ignore' });
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(yt, 'key.pem'), '-out', path.join(yt, 'cert.pem'), '-days', '3650', '-subj', '/CN=standin', '-addext', `subjectAltName=DNS:${YT_HOST},DNS:${GV_HOST},DNS:${IMG_HOST}`], { stdio: 'ignore' });
+  const ff = (args) => execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'inherit' });
+  ff(['-f', 'lavfi', '-i', `color=c=0x${hex(POSTER_GREEN)}:s=480x270,pad=480:360:0:45:black`, '-frames:v', '1', '-q:v', '2', path.join(yt, 'hqdefault.jpg')]);
+  ff(['-f', 'lavfi', '-i', `color=c=0x${hex(OG_RED)}:s=1280x720`, '-frames:v', '1', '-q:v', '2', path.join(yt, 'maxresdefault.jpg')]);
   fs.writeFileSync(
     path.join(yt, 'watch.html'),
-    `<!DOCTYPE html><html data-gv="__GV__"><head><title>Stand-in video - YouTube</title></head>
+    `<!DOCTYPE html><html data-gv="__GV__"><head><title>Stand-in video - YouTube</title>__HEAD__</head>
 <body style="margin:0;background:#0f0f0f;color:#f1f1f1;font-family:sans-serif">
-<div id="movie_player" class="html5-video-player" style="width:854px;height:480px;background:#000"><video class="html5-main-video" muted style="width:100%;height:100%"></video></div>
+<div id="movie_player" class="html5-video-player" style="position:relative;width:854px;height:480px;background:#000">__POSTER__<video class="html5-main-video" muted style="position:relative;width:100%;height:100%"></video></div>
+__COVER__
 <h1 style="font-size:20px;margin:12px">Stand-in video</h1>
 <script src="/yt/player.js"></script></body></html>`
   );
@@ -235,8 +251,28 @@ export function serveYoutube(dir) {
       fs.createReadStream(file, { start, end }).pipe(res);
       return;
     }
+    const pic = host === IMG_HOST && /^\/vi\/([\w-]{11})\/(hqdefault|maxresdefault)\.jpg$/.exec(url.pathname);
+    if (pic) {
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Access-Control-Allow-Origin': '*' }).end(fs.readFileSync(path.join(yt, `${pic[2]}.jpg`)));
+      return;
+    }
     if (host === YT_HOST && url.pathname === '/watch' && url.searchParams.get('v')) {
-      const html = fs.readFileSync(path.join(yt, 'watch.html'), 'utf8').replace('__GV__', `https://${GV_HOST}:${port}`);
+      const v = url.searchParams.get('v');
+      const consent = url.searchParams.get('consent') === '1';
+      const img = (name) => `https://${IMG_HOST}:${port}/vi/${v}/${name}.jpg`;
+      const html = fs
+        .readFileSync(path.join(yt, 'watch.html'), 'utf8')
+        .replace('__GV__', `https://${GV_HOST}:${port}`)
+        .replace('__HEAD__', consent ? `<meta property="og:image" content="${img('maxresdefault')}">` : '')
+        .replace('__POSTER__', consent && url.searchParams.get('poster') === '1' ? `<div class="ytp-cued-thumbnail-overlay-image" style="position:absolute;inset:0;background:url('${img('hqdefault')}') center/cover"></div>` : '')
+        .replace(
+          '__COVER__',
+          consent
+            ? `<div class="iron-overlay-backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:2201;pointer-events:none"></div>
+<div role="dialog" class="consent-bump" style="position:fixed;left:100px;top:20px;width:640px;height:440px;background:#fff;color:#0f0f0f;z-index:2202;pointer-events:none;padding:24px">
+<h2>Before you continue to YouTube</h2><p>We use cookies and data to deliver and maintain services.</p><button>Reject all</button> <button>Accept all</button></div>`
+            : ''
+        );
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
       return;
     }

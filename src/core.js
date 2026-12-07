@@ -15,7 +15,8 @@ import { probeMp4, groupFiles, fileKey, wholeUrl, hasRangeQuery } from './pieces
 import { isAdUrl } from './ads.js';
 import { findEmbedded } from './embedded.js';
 import { watchBodies } from './bodies.js';
-import { youtubeId, isGoogleVideo, watchAnswers, playerInfo, qualitiesOf, labelOfQuality, captureYoutube } from './youtube.js';
+import { youtubeId, isGoogleVideo, watchAnswers, playerInfo, qualitiesOf, labelOfQuality, captureYoutube, pageImage } from './youtube.js';
+import { cdp } from './cdp.js';
 import { pickDefault } from './settings.js';
 import { safeName, userName, resolveFolder, withoutLinks } from './names.js';
 import { frameThumb } from './frames.js';
@@ -45,25 +46,54 @@ const SCAN_EVERY = 1000;
 const SCAN_TIMEOUT = 1500;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// The box of a video's player: the video and its ancestors about its size
+// (where controls and captions sit). Source text, used in the page.
+const PLAYER_BOX = `function playerBox(v) {
+  const r = v.getBoundingClientRect();
+  let box = v;
+  for (let a = v.parentElement; a && a !== document.body; a = a.parentElement) {
+    const ar = a.getBoundingClientRect();
+    if (ar.width > r.width * 1.15 + 4 || ar.height > r.height * 1.3 + 4) break;
+    box = a;
+  }
+  return box;
+}`;
+// The points of a video's area that must show the video itself for a picture
+// of it: a 3x3 grid across it.
+const COVER_POINTS = [0.12, 0.5, 0.88].flatMap((fy) => [0.12, 0.5, 0.88].map((fx) => [fx, fy]));
+// Called on what shows at a point (this): whether it belongs to the player of
+// a video playing src (also across shadow roots), or is the iframe (at
+// frameUrl) the video plays in. Source text, run in the page.
+const IN_PLAYER = `function (src, frameUrl) {
+  ${PLAYER_BOX}
+  const boxes = Array.from(document.querySelectorAll('video')).filter((v) => String(v.currentSrc || '') === src).map(playerBox);
+  for (let n = this; n; n = n.parentNode || n.host) if (boxes.includes(n)) return true;
+  return !!frameUrl && this.nodeName === 'IFRAME' && this.src === frameUrl;
+}`;
+// The strict check by the page's own hit test (when its DevTools can't be
+// used): every point shows the player. Main frame only; x, y on screen.
+const SHOWS_PLAYER = (src, points) => `(() => {
+  const inPlayer = ${IN_PLAYER};
+  return ${JSON.stringify(points)}.every(([x, y]) => { const el = document.elementFromPoint(x, y); return !!el && inPlayer.call(el, ${JSON.stringify(src)}, ''); });
+})()`;
+
 // Runs in each frame of a page: what its <video> elements play, and how much of
 // each is on screen. Only plain values come back; they are checked again here.
 const MEDIA_SCAN = `(() => {
+  ${PLAYER_BOX}
   const vw = innerWidth, vh = innerHeight;
   return Array.from(document.querySelectorAll('video'), (v) => {
     const r = v.getBoundingClientRect();
     const x = Math.max(r.left, 0), y = Math.max(r.top, 0);
     const w = Math.max(0, Math.min(r.right, vw) - x);
     const h = Math.max(0, Math.min(r.bottom, vh) - y);
-    // Something on top of it (a consent dialog, a pop-up): what shows at a few
-    // of its points belongs neither to it nor to its player (the ancestors
-    // about its size, where controls and captions sit).
-    let box = v;
-    for (let a = v.parentElement; a && a !== document.body; a = a.parentElement) {
-      const ar = a.getBoundingClientRect();
-      if (ar.width > r.width * 1.15 + 4 || ar.height > r.height * 1.3 + 4) break;
-      box = a;
-    }
-    const covered = w > 0 && h > 0 && [[0.5, 0.5], [0.25, 0.3], [0.75, 0.7]].some(([fx, fy]) => {
+    // Something on top of it (a consent dialog, a pop-up): what shows at the
+    // points of a grid across it belongs neither to it nor to its player. A
+    // quick first look: the page's hit test skips anything with
+    // pointer-events: none (YouTube's consent dialog while it opens), so a
+    // picture is taken only after a stricter check (uncovered in core.js).
+    const box = playerBox(v);
+    const covered = w > 0 && h > 0 && ${JSON.stringify(COVER_POINTS)}.some(([fx, fy]) => {
       const el = document.elementFromPoint(x + w * fx, y + h * fy);
       return el && !box.contains(el) && !el.contains(v) && !(el.shadowRoot && el.shadowRoot.contains(v));
     });
@@ -103,6 +133,28 @@ function cleanMedia(m) {
 // enough on screen and not covered. Tried every second while its tab is in
 // front, so a video scrolled into view later still gets one.
 const THUMB_WIDTH = 256;
+// A picture (a NativeImage) as a card's thumbnail: 256 px wide, JPEG.
+function toThumb(img) {
+  const small = img.getSize().width > THUMB_WIDTH ? img.resize({ width: THUMB_WIDTH, quality: 'good' }) : img;
+  return `data:image/jpeg;base64,${small.toJPEG(80).toString('base64')}`;
+}
+// A 4:3 picture of a 16:9 video has black bars above and below (YouTube's
+// hqdefault.jpg): cut them off when they are there.
+function withoutBars(img) {
+  const { width: w, height: h } = img.getSize();
+  if (!w || Math.abs(w / h - 4 / 3) > 0.02) return img;
+  const bar = Math.round((h - (w * 9) / 16) / 2);
+  const px = img.toBitmap(); // BGRA
+  const dark = (y) => {
+    for (let x = 0; x < w; x += 4) {
+      const i = (y * w + x) * 4;
+      if (px[i] > 24 || px[i + 1] > 24 || px[i + 2] > 24) return false;
+    }
+    return true;
+  };
+  for (let y = 0; y < bar - 1; y += 2) if (!dark(y) || !dark(h - 1 - y)) return img;
+  return img.crop({ x: 0, y: bar, width: w, height: h - 2 * bar });
+}
 const fitsOnScreen = (m) => !m.covered && m.w >= 64 && m.h >= 36;
 const showsPicture = (m) => fitsOnScreen(m) && ((m.ready >= 2 && (m.time >= 1.5 || m.paused)) || (m.paused && m.poster));
 // A video the page doesn't show gets a frame of its own (frames.js): once it
@@ -931,7 +983,9 @@ export class Core extends EventEmitter {
       page.media = found.flatMap((list, i) => {
         if (!Array.isArray(list)) return [];
         const at = offset(frames[i]);
-        return list.slice(0, 50).map(cleanMedia).filter(Boolean).map((m) => (at ? { ...m, x: m.x + at.x, y: m.y + at.y } : { ...m, w: 0, h: 0 }));
+        // frame: the address of the iframe it plays in (null: the page itself).
+        const frame = frames[i] === main ? null : String(frames[i].url || '');
+        return list.slice(0, 50).map(cleanMedia).filter(Boolean).map((m) => (at ? { ...m, frame, x: m.x + at.x, y: m.y + at.y } : { ...m, frame, w: 0, h: 0 }));
       });
     } catch {
       // A page between loads: try again next time.
@@ -969,11 +1023,12 @@ export class Core extends EventEmitter {
         // can be had (YouTube, DRM, a failed try).
         const posterOnly = m && m.poster && m.ready < 2 && fitsOnScreen(m) && (v.frame === 'failed' || !this.wantsFrame(v));
         if (!m || !(showsPicture(m) || posterOnly)) continue;
+        // Checked again right before the picture, more strictly.
+        if (!(await this.uncovered(page, m))) continue;
         const rect = { x: Math.round(m.x), y: Math.round(m.y), width: Math.round(m.w), height: Math.round(m.h) };
         const img = await Promise.race([page.wc.capturePage(rect).catch(() => null), sleep(SCAN_TIMEOUT).then(() => null)]);
         if (!img || img.isEmpty() || page.generation !== gen || this.videos.get(v.id) !== v) continue;
-        const small = img.getSize().width > THUMB_WIDTH ? img.resize({ width: THUMB_WIDTH, quality: 'good' }) : img;
-        v.thumb = `data:image/jpeg;base64,${small.toJPEG(80).toString('base64')}`;
+        v.thumb = toThumb(img);
         changed = true;
       }
     } catch (e) {
@@ -985,7 +1040,77 @@ export class Core extends EventEmitter {
     // The rest: a frame from the video itself, in the background.
     for (const v of this.listVideos(page.wc)) {
       if (this.framing >= FRAMES_AT_ONCE) break;
-      if (!v.thumb && !v.frame && this.wantsFrame(v) && Date.now() - Date.parse(v.foundAt) >= FRAME_AFTER) this.grabFrame(page, v);
+      if (v.thumb || v.frame || Date.now() - Date.parse(v.foundAt) < FRAME_AFTER) continue;
+      if (this.wantsFrame(v)) this.grabFrame(page, v);
+      else if (v.kind === 'youtube' && v.videoId) this.grabPageImage(page, v);
+    }
+  }
+
+  // Whether a video's area shows the video right now, checked at a grid of
+  // points by the page's DevTools hit test, which, unlike the page's own,
+  // also hits what has pointer-events: none (YouTube's consent dialog while
+  // it opens let the page's hit test through to the page below it). Every
+  // point must land in the video's player (or in the iframe it plays in).
+  // Without DevTools (they are open): the page's own hit test, strictly.
+  async uncovered(page, m) {
+    const wc = page.wc;
+    const points = COVER_POINTS.map(([fx, fy]) => [m.x + m.w * fx, m.y + m.h * fy]);
+    const group = 'downloader-cover';
+    const send = (method, params) => wc.debugger.sendCommand(method, params);
+    const check = async () => {
+      try {
+        cdp(wc);
+      } catch {
+        if (m.frame) return !m.covered;
+        return (await wc.mainFrame.executeJavaScript(SHOWS_PLAYER(m.src, points)).catch(() => false)) === true;
+      }
+      try {
+        // The DevTools hit test takes the point on the whole page, scroll included.
+        const { result } = await send('Runtime.evaluate', { expression: '[scrollX, scrollY]', returnByValue: true });
+        const [sx, sy] = Array.isArray(result?.value) ? result.value : [0, 0];
+        const hits = new Set();
+        for (const [x, y] of points) hits.add((await send('DOM.getNodeForLocation', { x: Math.round(x + sx), y: Math.round(y + sy), ignorePointerEventsNone: true })).backendNodeId);
+        for (const backendNodeId of hits) {
+          const { object } = await send('DOM.resolveNode', { backendNodeId, objectGroup: group });
+          const r = await send('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: IN_PLAYER, arguments: [{ value: m.src }, { value: m.frame || '' }], returnByValue: true });
+          if (r.result?.value !== true) return false;
+        }
+        return true;
+      } finally {
+        send('Runtime.releaseObjectGroup', { objectGroup: group }).catch(() => {});
+      }
+    };
+    return Promise.race([check().catch(() => false), sleep(SCAN_TIMEOUT).then(() => false)]);
+  }
+
+  // YouTube's card when its player can't be pictured (a consent dialog over
+  // it): the video's picture on YouTube's image server, the one the page has
+  // loaded, else the one its markup names (youtube.js, pageImage). Never a
+  // frame: the app sends nothing of its own to googlevideo.com.
+  async grabPageImage(page, v) {
+    const gen = page.generation;
+    v.frame = 'trying';
+    try {
+      const { nativeImage } = await import('electron');
+      const decode = (buf) => {
+        const img = nativeImage.createFromBuffer(buf);
+        return img.isEmpty() ? null : img;
+      };
+      const fetch = async (url) => {
+        const res = await this.request(url, { referer: page.wc.getURL(), cache: 'default' });
+        if (!/^image\//i.test(res.headers.get('content-type') || '')) throw new Error('not an image');
+        return readUpTo(res, 0, 4 * 1048576 - 1);
+      };
+      const got = await Promise.race([pageImage(page.wc, v.videoId, { fetch, accept: (b) => !!decode(b) }), sleep(FRAME_TIMEOUT).then(() => null)]);
+      if (!got) throw new Error('no picture named');
+      if (page.generation !== gen || this.videos.get(v.id) !== v || v.thumb) return;
+      v.thumb = toThumb(withoutBars(decode(got.buf)));
+      v.frame = 'done';
+      if (process.env.DOWNLOADER_DEBUG) console.error('[thumbs] youtube picture', got.from, got.url);
+      this.emit('change');
+    } catch (e) {
+      v.frame = 'failed';
+      if (process.env.DOWNLOADER_DEBUG) console.error('[thumbs] no youtube picture for', v.id, e.message);
     }
   }
 
