@@ -310,6 +310,26 @@ const SWITCHES = ['notify', 'adblock', 'history', 'pages', 'searches'];
 for (const key of SWITCHES) $(`#${key}`).addEventListener('change', (e) => save({ [key]: e.target.checked }));
 $('#folder-change').addEventListener('click', () => window.api.pickFolder());
 
+// "Use from an agent": the line for the agent picked, with this app's real path.
+let agentLines = [];
+const showAgent = () => {
+  const a = agentLines.find((x) => x.id === $('#agent-pick').value) ?? agentLines[0];
+  if (!a) return;
+  $('#agent-how').textContent = a.how;
+  $('#agent-line').textContent = a.text;
+  $('#agent-copy').textContent = 'Copy';
+};
+window.api.agentSetup().then((setup) => {
+  agentLines = setup?.lines ?? [];
+  $('#agent-pick').innerHTML = agentLines.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+  showAgent();
+});
+$('#agent-pick').addEventListener('change', showAgent);
+$('#agent-copy').addEventListener('click', async () => {
+  await window.api.copyText($('#agent-line').textContent);
+  $('#agent-copy').textContent = 'Copied';
+});
+
 // Puts the saved settings into the controls (only what differs, so nothing
 // the person is using jumps).
 function renderSettings(st) {

@@ -21,6 +21,9 @@ contextBridge.exposeInMainWorld('api', {
   popup: (action) => ipcRenderer.invoke('popup', action),
   setSettings: (patch) => ipcRenderer.invoke('settings-set', patch),
   pickFolder: () => ipcRenderer.invoke('settings-pick-folder'),
+  // "Use from an agent": each agent's line with this app's real command, and Copy.
+  agentSetup: () => ipcRenderer.invoke('agent-setup'),
+  copyText: (text) => ipcRenderer.invoke('copy-text', text),
   newTab: () => ipcRenderer.invoke('newTab'),
   closeTab: (id) => (id == null ? ipcRenderer.invoke('closeTab') : ipcRenderer.invoke('tab-close', id)),
   selectTab: (id) => ipcRenderer.invoke('tab-select', id),

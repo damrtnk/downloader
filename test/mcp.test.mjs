@@ -38,13 +38,21 @@ export async function connect(extraEnv = {}, switches = [HOST_RULES]) {
   });
   const client = new Client({ name: 'test-agent', version: '0.0.1' });
   await client.connect(transport);
-  const call = async (name, args = {}) => {
-    // Long downloads with wait_seconds take minutes; the SDK's default request timeout is 60 s.
+  const once = async (name, args) => {
     const r = await client.callTool({ name, arguments: args }, undefined, { timeout: 15 * 60 * 1000 });
     const first = r.content[0];
     return { isError: !!r.isError, data: first.type === 'text' ? tryJson(first.text) : first, raw: r };
   };
-  return { client, call, downloads, tmp, transport };
+  // The app cuts every wait to 50 s (no call outlasts an agent's tool timeout);
+  // like a patient agent, a longer wait_seconds asks download_status again.
+  const call = async (name, args = {}) => {
+    const deadline = Date.now() + (args.wait_seconds || 0) * 1000;
+    let r = await once(name, args);
+    while (['download_video', 'download_status'].includes(name) && !r.isError && r.data?.id && ['queued', 'downloading'].includes(r.data.state) && Date.now() < deadline - 1000)
+      r = await once('download_status', { download_id: r.data.id, wait_seconds: Math.min(50, (deadline - Date.now()) / 1000) });
+    return r;
+  };
+  return { client, call, once, downloads, tmp, transport };
 }
 
 // The middle of the area of one color in a PNG (a screenshot), or null.

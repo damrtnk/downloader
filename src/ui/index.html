@@ -232,6 +232,13 @@
     .switch input:checked { background: var(--ok); }
     .switch input:checked::after { left: 18px; }
     .switch input:focus-visible, .seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    #card-agent .hint.top { margin: -4px 0 10px; }
+    #agent-pick { width: 100%; height: 32px; }
+    #agent-how { margin: 10px 0 6px; }
+    .agent-line { position: relative; }
+    .agent-line pre { margin: 0; padding: 9px 64px 9px 9px; border: 1px solid var(--input-line); border-radius: 6px; background: var(--input); font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; max-height: 180px; overflow: auto; }
+    .agent-line button { position: absolute; top: 5px; right: 5px; }
+    #card-agent .agent-line + .hint { margin-top: 10px; }
     .shared { color: var(--faint); font-size: 12px; line-height: 1.4; margin: 4px 2px 8px; }
 
     /* History: a view in the panel with two lists, Downloads and Pages. */
@@ -361,6 +368,14 @@
           <label class="switch"><span class="text">Keep a list of finished downloads<small>Yours and the agent's. Stays on this computer.</small></span><input type="checkbox" id="history"></label>
           <label class="switch"><span class="text">Remember pages I visit<small>The agent's browsing is never added.</small></span><input type="checkbox" id="pages"></label>
           <label class="switch"><span class="text">Remember my searches<small>For suggestions in the address bar.</small></span><input type="checkbox" id="searches"></label>
+        </div>
+        <div class="card" id="card-agent">
+          <h3>Use from an agent</h3>
+          <p class="hint top">Let your AI agent find and download videos with this app. Pick your agent, then run the line or paste it where it says.</p>
+          <select id="agent-pick" aria-label="Agent"></select>
+          <p class="hint" id="agent-how"></p>
+          <div class="agent-line"><pre id="agent-line"></pre><button type="button" class="soft small" id="agent-copy">Copy</button></div>
+          <p class="hint">ChatGPT on the web can't use apps on your computer. Use the ChatGPT desktop app or Codex.</p>
         </div>
         <p class="shared">These settings are shared with the agent (MCP): it saves to the same folder and picks the same quality.</p>
       </section>

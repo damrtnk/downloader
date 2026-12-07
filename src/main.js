@@ -1,9 +1,10 @@
-// Entry point. Two ways to run:
-//   electron .          the window, for people
-//   electron . --mcp    an MCP server on stdin/stdout, for agents (window hidden;
-//                       add --show to watch what the agent does)
+// Entry point. Three ways to run:
+//   electron .               the window, for people
+//   electron . --mcp         an MCP server on stdin/stdout, for agents (window hidden;
+//                            add --show to watch what the agent does)
+//   electron . get|list ...  the command line, for agents that prefer a shell (cli.js)
 
-import { app, BrowserWindow, WebContentsView, session, ipcMain, dialog, nativeTheme, Notification, shell } from 'electron';
+import { app, BrowserWindow, WebContentsView, session, ipcMain, dialog, nativeTheme, Notification, shell, clipboard } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,9 +17,15 @@ import { userName } from './names.js';
 import { DownloadHistory, PageHistory, downloadsFile, historySite } from './history.js';
 import { frameOfFile, mediaDuration } from './frames.js';
 import { watchClicks, lastClick, judgePopup, isAdPopup } from './popups.js';
+import { parseCli, runCli, agentCommand } from './cli.js';
+import { agentLines } from './agents.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const MCP = process.argv.includes('--mcp');
+// The command line (get, list, help): parsed first, so a usage error or help
+// exits before any window exists. It runs as the agent does (hidden, the
+// agent's profile), so MCP below means "an agent drives the app".
+const CLI = parseCli(process.argv.slice(process.defaultApp ? 2 : 1));
+const MCP = process.argv.includes('--mcp') || !!CLI;
 const SHOW = !MCP || process.argv.includes('--show');
 const TABS = MCP ? 0 : 36; // the tab strip, above the address bar (the agent has one page, no strip)
 const TOPBAR = 48;
@@ -63,6 +70,14 @@ function lockDown(ses) {
 
 // Keep stdout clean for the MCP protocol: logs go to stderr.
 if (MCP) console.log = (...a) => console.error(...a);
+// The command line prints only its result: no logs (DOWNLOADER_DEBUG keeps
+// them), and Chromium's own only when fatal.
+if (CLI && !process.env.DOWNLOADER_DEBUG) {
+  console.error = console.warn = () => {};
+  app.commandLine.appendSwitch('log-level', '3');
+  // Its hidden page needs no GPU, and the GPU process logs before log-level applies.
+  app.disableHardwareAcceleration();
+}
 
 // The list comes main video first; `main` marks it.
 function publicVideo(v, i) {
@@ -175,13 +190,21 @@ app.whenReady().then(async () => {
     thumbnails: SHOW,
     // Unfinished downloads come back paused after a restart; the window and an
     // agent keep separate lists, also when they share a profile folder.
-    store: path.join(app.getPath('userData'), MCP ? 'unfinished-agent.json' : 'unfinished.json'),
+    // The command line keeps none: it finishes or cancels its own download.
+    store: CLI ? null : path.join(app.getPath('userData'), MCP ? 'unfinished-agent.json' : 'unfinished.json'),
   });
 
   // History (history.js). Downloads: one list for the window and the agent, in a
   // file next to settings.json. Pages and searches: the window's own, in its
   // profile folder; the agent keeps none (its browsing is not the person's).
   const downloadHistory = new DownloadHistory(downloadsFile(SETTINGS_FILE));
+  // History's work still running (a frame and the length from the saved file),
+  // so the command line can wait for it before it exits.
+  const historyWork = new Set();
+  const track = (p) => {
+    historyWork.add(p);
+    p.finally(() => historyWork.delete(p));
+  };
   const pageHistory = MCP ? null : new PageHistory(path.join(app.getPath('userData'), 'pages.json'), () => settings.get());
   // Every finished download, when History is on. Its thumbnail: the card's,
   // else one frame of the saved file (the agent's cards have no pictures).
@@ -212,10 +235,12 @@ app.whenReady().then(async () => {
     }
     // What the page didn't tell: a frame and the length, from the saved file.
     if (!entry.thumb)
-      frameOfFile(dl.file)
-        .then((thumb) => downloadHistory.update(entry.id, { thumb }))
-        .catch((e) => process.env.DOWNLOADER_DEBUG && console.error('[history] no frame for', dl.file, e.message));
-    if (!entry.duration_s) mediaDuration(dl.file).then((s) => s && downloadHistory.update(entry.id, { duration_s: s }));
+      track(
+        frameOfFile(dl.file)
+          .then((thumb) => downloadHistory.update(entry.id, { thumb }))
+          .catch((e) => process.env.DOWNLOADER_DEBUG && console.error('[history] no frame for', dl.file, e.message))
+      );
+    if (!entry.duration_s) track(mediaDuration(dl.file).then((s) => s && downloadHistory.update(entry.id, { duration_s: s })).catch(() => {}));
   });
 
   // The site's icon on each card: the icon a page names (or its /favicon.ico),
@@ -527,6 +552,14 @@ app.whenReady().then(async () => {
       return current.view;
     },
     openPage: (url) => openPage(current, url),
+    // Before the app exits by itself (the command line): History's work done,
+    // the logins written.
+    async settle() {
+      await Promise.race([Promise.allSettled([...historyWork]), new Promise((r) => setTimeout(r, 15000))]);
+      await ses.cookies.flushStore().catch(() => {});
+    },
+    // How an agent starts this copy of the app (the Settings card shows it).
+    agentCommand: () => agentCommand(here),
     // A normal, visible browser window on the same profile, so the user can log
     // in by hand; the login (cookies) is then used by the agent's browser.
     loginWindow: null,
@@ -717,6 +750,17 @@ app.whenReady().then(async () => {
     settings.set({ folder: r.filePaths[0] });
     return settings.public();
   });
+  // Settings, "Use from an agent": the lines with this copy's command; Copy.
+  ipcMain.handle('agent-setup', (e) => {
+    if (!fromUi(e)) return null;
+    const command = api.agentCommand();
+    return { command, lines: agentLines(command) };
+  });
+  ipcMain.handle('copy-text', (e, text) => {
+    if (!fromUi(e) || typeof text !== 'string') return null;
+    clipboard.writeText(text);
+    return text;
+  });
   ipcMain.handle('bookmark-remove', (e, url) => {
     if (!fromUi(e) || !bookmarks) return;
     bookmarks.remove(url);
@@ -840,7 +884,8 @@ app.whenReady().then(async () => {
   await win.loadFile(path.join(here, 'ui', 'index.html'));
   push();
 
-  if (MCP) await (await import('./mcp.js')).startMcp(api);
+  if (CLI) await runCli(api, CLI);
+  else if (MCP) await (await import('./mcp.js')).startMcp(api);
 });
 
 app.on('window-all-closed', () => app.quit());

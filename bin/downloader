@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs the app from the source with any arguments: no arguments opens the window,
+# --mcp runs the MCP server, get/list/help is the command line (src/cli.js).
+#   bin/downloader get https://example.com/watch/123 --json
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+exec "$DIR/node_modules/.bin/electron" "$DIR" "$@"

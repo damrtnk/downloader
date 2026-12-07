@@ -6,8 +6,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { click } from './click.js';
+import { openWithin, waitForVideos, pickVideo } from './cli.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// No tool call blocks for longer than this: many agents give up on a call after
+// 60 s (Codex, Pi). A longer wait_seconds is cut to it; the agent asks again.
+export const MAX_WAIT = 50;
+const capped = (s, max = MAX_WAIT) => Math.min(Math.max(Number(s) || 0, 0), max) * 1000;
+const waitArg = (what, def = 0) => z.number().min(0).default(def).describe(`Wait up to this many seconds ${what} (default ${def}, at most ${MAX_WAIT})`);
 const json = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
 const fail = (msg) => ({ content: [{ type: 'text', text: msg }], isError: true });
 
@@ -17,21 +23,13 @@ export async function startMcp(api) {
     { name: 'downloader', version: '0.1.0' },
     {
       instructions:
-        'A video downloader with its own built-in browser. Typical flow: open_page(url) → look at the videos it returns ' +
-        '(call list_videos again after a few seconds if the player loads late) → download_video(id) → download_status(id, wait_seconds). ' +
-        'Videos are found by watching what the page loads, so a video only shows up once the page starts loading it. ' +
-        'If nothing shows up, take a screenshot: the page may need a click on a play button or a cookie banner (use click). ' +
-        'If the page needs a login or a captcha, use show_window and let the user do it; the login is remembered. ' +
-        'The list starts with the page\'s main video (main: true): the one playing with sound, else the biggest on screen or the longest; the rest are other clips and previews. Videos from ad networks are never listed. ' +
-        'A stream quality labelled "audio only" has no picture. ' +
-        'Ads are blocked by default (open_page and list_videos say so in ad_blocking); if a page will not play or asks to turn off the ad blocker, call set_ad_blocking with on: false for its site, which reloads the page. ' +
-        'DRM-protected and encrypted streams are refused on purpose. ' +
-        'An entry of kind "pieces" is a file the page\'s player fetches by script, often in pieces (sometimes a video file and an audio file side by side); it downloads as one MP4. ' +
-        'An entry of kind "youtube" is a YouTube video: downloading it plays it in a hidden page with YouTube\'s own player (sound off, sped up) and keeps what the player receives, so it takes a while (about 10 seconds per minute of video, sometimes more); by default at the default quality from Settings (or the nearest lower one the player offers). ' +
-        'pause_download, resume_download and cancel_download control a download; a paused one keeps what it has and goes on from there (also after the app restarts: unfinished downloads come back paused). ' +
-        'A dropped connection is tried again by itself a few times; then the state is "failed" and resume_download tries again from where it stopped. ' +
-        'list_downloads lists past downloads (the window\'s too), newest first, with their paths. ' +
-        'An entry of kind "unsupported" means the page plays a video whose format the app cannot read yet; it cannot be downloaded.',
+        'A video downloader with its own browser. Flow: open_page(url) → download_video(video_id) → download_status(download_id) until done. ' +
+        'Or in one call: download_video(page_url) downloads the page\'s main video. ' +
+        'Videos show up as the page loads them; if none do, take a screenshot and click Play or a cookie banner, then list_videos. ' +
+        'The list starts with the main video (main: true); ads are left out. DRM-protected and encrypted videos are refused on purpose. ' +
+        'Waits stop after ' + MAX_WAIT + ' s per call so no call times out: then call download_status again. ' +
+        'Login or captcha: show_window lets the user do it; the login is kept. A page that will not play with the ad blocker: set_ad_blocking(on: false). ' +
+        'list_downloads is the history of past downloads, not the videos on a page.',
     }
   );
 
@@ -39,20 +37,19 @@ export async function startMcp(api) {
     'open_page',
     {
       title: 'Open a page',
-      description:
-        'Open a web page in the built-in browser and return the videos found on it after waiting. Opening a new page clears the previous list.',
+      description: 'Open a web page and list the videos it plays, main one first. Each has an id for download_video, its qualities and can_download/reason.',
       inputSchema: {
         url: z.string().describe('The page address, e.g. https://example.com/watch/123'),
-        wait_seconds: z.number().min(0).max(60).default(5).describe('How long to wait after the page loads for players to start (default 5)'),
+        wait_seconds: z.number().min(0).default(5).describe('Seconds to wait after the page loads for players to start (default 5, at most 30)'),
       },
     },
     async ({ url, wait_seconds }) => {
       try {
-        await api.openPage(url);
+        await openWithin(api, url, 20000); // a page still loading after 20 s is listed as it is
       } catch (e) {
         return fail(`Could not open ${url}: ${e.message}`);
       }
-      await sleep(wait_seconds * 1000);
+      await sleep(capped(wait_seconds, 30));
       const s = api.state();
       return json({ url: s.url, title: s.title, ad_blocking: s.ad_blocking.on, videos: s.videos });
     }
@@ -62,13 +59,13 @@ export async function startMcp(api) {
     'list_videos',
     {
       title: 'List found videos',
-      description: 'List the videos found on the current page so far, the main one first (main: true); ads are left out. Each has an id for download_video, and can_download/reason.',
+      description: 'List the videos found on the open page so far, main one first. Call it again when a player loads late.',
       inputSchema: {
-        wait_seconds: z.number().min(0).max(60).default(0).describe('Wait this long before listing (default 0)'),
+        wait_seconds: waitArg('before listing'),
       },
     },
     async ({ wait_seconds }) => {
-      await sleep(wait_seconds * 1000);
+      await sleep(capped(wait_seconds));
       const s = api.state();
       return json({ url: s.url, title: s.title, ad_blocking: s.ad_blocking.on, videos: s.videos });
     }
@@ -79,8 +76,7 @@ export async function startMcp(api) {
     {
       title: 'Turn the ad blocker on or off for a site',
       description:
-        'The built-in ad blocker is on for every site by default. Turn it off for one site (e.g. when the page will not play, or says to turn off the ad blocker), or back on. ' +
-        'Remembered across restarts. When the open page is on that site, it reloads; then call list_videos after a few seconds.',
+        'The ad blocker is on for every site by default. Turn it off for a site whose page will not play or asks for it, or back on. Remembered; the open page reloads.',
       inputSchema: {
         on: z.boolean().describe('true: block ads on the site; false: allow them'),
         site: z.string().optional().describe('The site, as a host name or a page address, e.g. "example.com" (default: the open page\'s site)'),
@@ -100,31 +96,38 @@ export async function startMcp(api) {
     {
       title: 'Download a video',
       description:
-        'Start downloading a found video. Streams (HLS, DASH, Vimeo JSON, YouTube) are saved as MP4; plain files keep their format. ' +
-        'With no quality given it takes the default from the app\'s Settings (default_quality in list_videos: 1080p unless changed, else the nearest lower one). ' +
-        'With no folder given it saves to the folder in Settings (the Downloads folder unless changed); a folder that does not exist is created. ' +
-        'With no name given the file is named after the page title (the name field in list_videos). The answer has the saved file\'s path (file, folder). ' +
-        'Only so many downloads run at once (Settings); the rest are "queued" until their turn. Returns a download id; ' +
-        'use download_status to follow it, or set wait_seconds to wait here.',
+        'Start downloading a video; answers at once with a download id and the file path (follow it with download_status). ' +
+        'Give video_id from open_page, or page_url alone to open a page and take its main video. Streams are saved as MP4. ' +
+        'Defaults come from the app\'s Settings: quality default_quality (1080p or the next lower), the Downloads folder, the page title as the name. ' +
+        'YouTube takes about 10 s per minute of video.',
       inputSchema: {
-        video_id: z.string().describe('The id from open_page or list_videos, e.g. "v1"'),
+        video_id: z.string().optional().describe('The id from open_page or list_videos, e.g. "v1"'),
+        page_url: z.string().optional().describe('Instead of video_id: a page address; opens it and downloads its main video'),
         quality: z.string().optional().describe('One of the video\'s qualities from list_videos, e.g. "720p" (default: default_quality, from Settings)'),
         name: z.string().optional().describe('File name, without folder, e.g. "Launch day" (the extension is added; characters a file system refuses are replaced). Default: the page title'),
         folder: z
           .string()
           .optional()
-          .describe('Folder to save into: an absolute path, "~/..." or a folder inside the download folder from Settings, e.g. "clips" (created if missing; default: the folder in Settings)'),
-        wait_seconds: z.number().min(0).max(600).default(0).describe('Wait up to this long for the download to finish (default 0)'),
+          .describe('Folder: an absolute path, "~/..." or a folder inside the download folder, e.g. "clips" (created if missing)'),
+        wait_seconds: waitArg('for the download to finish'),
       },
     },
-    async ({ video_id, quality, name, folder, wait_seconds }) => {
+    async ({ video_id, page_url, quality, name, folder, wait_seconds }) => {
+      const until = Date.now() + capped(wait_seconds);
       let dl;
       try {
+        if (!video_id && !page_url) return fail('Give video_id (from open_page) or page_url.');
+        if (!video_id) {
+          await openWithin(api, page_url, 15000);
+          const pick = pickVideo((await waitForVideos(api, { maxMs: 15000 })).videos);
+          if (pick.error) return fail(pick.error);
+          video_id = pick.video.id;
+        }
         dl = core.download(video_id, { folder, quality, name });
       } catch (e) {
         return fail(e.message);
       }
-      dl = await core.waitForDownload(dl.id, wait_seconds * 1000);
+      dl = await core.waitForDownload(dl.id, until - Date.now());
       return json(api.publicDownload(dl));
     }
   );
@@ -134,17 +137,16 @@ export async function startMcp(api) {
     {
       title: 'Download status',
       description:
-        'Progress of one download, or of all downloads if no id is given. state: queued (waiting for its turn), downloading, paused, failed (error says why; resume_download retries), cancelled or done (file is the saved file). ' +
-        'note: a retry under way, or that it had to start over. wait_seconds waits until it is no longer queued or downloading.',
+        'Progress of a download (or of all, with no id). state: queued, downloading, paused, failed (error says why; resume_download retries), cancelled or done (file is the saved file).',
       inputSchema: {
         download_id: z.string().optional().describe('The id from download_video, e.g. "d1"'),
-        wait_seconds: z.number().min(0).max(600).default(0).describe('Wait up to this long for the download to finish (default 0)'),
+        wait_seconds: waitArg('for it to finish'),
       },
     },
     async ({ download_id, wait_seconds }) => {
       if (!download_id) return json(core.listDownloads().map(api.publicDownload));
       try {
-        const dl = await core.waitForDownload(download_id, wait_seconds * 1000);
+        const dl = await core.waitForDownload(download_id, capped(wait_seconds));
         return json(api.publicDownload(dl));
       } catch (e) {
         return fail(e.message);
@@ -165,25 +167,18 @@ export async function startMcp(api) {
         }
       }
     );
-  control('pause_download', 'Pause a download', 'Pause a running or queued download. It keeps what it has fetched; resume_download goes on from there.', 'pause');
-  control(
-    'resume_download',
-    'Resume or retry a download',
-    'Resume a paused download, or retry a failed one, from where it stopped (it waits for its turn if others are running). A queued download starts now. YouTube downloads start over.',
-    'resume'
-  );
-  control('cancel_download', 'Cancel a download', 'Stop a download for good and delete what it had fetched. A finished download is not touched.', 'cancel');
+  control('pause_download', 'Pause a download', 'Pause a download; it keeps what it has (also after a restart).', 'pause');
+  control('resume_download', 'Resume or retry a download', 'Resume a paused download or retry a failed one from where it stopped. A queued one starts now.', 'resume');
+  control('cancel_download', 'Cancel a download', 'Stop a download and delete what it fetched. A finished one is not touched.', 'cancel');
 
   server.registerTool(
     'list_downloads',
     {
       title: 'List past downloads',
       description:
-        'The download history, newest first: every finished download, by this agent or by the person in the app\'s window (by: "agent" or "window"), ' +
-        'with the saved file\'s path (file), whether it is still there (exists), the page it came from, quality, size and time. Kept across restarts; ' +
-        'with History off in Settings (history_on: false) nothing new is added. For downloads still running, use download_status.',
+        'Past downloads, newest first, by an agent or the person in the window (by), with the file path and whether it still exists. Not the videos on a page (list_videos).',
       inputSchema: {
-        limit: z.number().int().min(1).max(2000).default(50).describe('At most this many, newest first (default 50)'),
+        limit: z.number().int().min(1).max(2000).default(50).describe('At most this many (default 50)'),
       },
     },
     async ({ limit }) => json(api.history(limit))
@@ -193,7 +188,7 @@ export async function startMcp(api) {
     'screenshot',
     {
       title: 'Screenshot the page',
-      description: 'See the current page as an image. Its pixel coordinates are the ones click uses.',
+      description: 'See the open page as an image; click takes its pixel coordinates.',
       inputSchema: {},
     },
     async () => {
@@ -230,12 +225,11 @@ export async function startMcp(api) {
     {
       title: 'Click on the page',
       description:
-        'Click at a point of the page, in screenshot pixels: to press a play button or close a cookie banner. Returns the videos found after the click. ' +
-        'A link that opens a new tab opens here instead; a pop-up or pop-under ad the click set off is refused (popup_blocked: its address) while the ad blocker is on for the site.',
+        'Click a point of the page, in screenshot pixels (Play, a cookie banner) and list the videos after it. A pop-up ad the click opened is refused: popup_blocked has its address (open_page it if you need it).',
       inputSchema: {
         x: z.number().describe('Pixels from the left of the screenshot'),
         y: z.number().describe('Pixels from the top of the screenshot'),
-        wait_seconds: z.number().min(0).max(60).default(2).describe('Wait after the click before listing videos (default 2)'),
+        wait_seconds: z.number().min(0).default(2).describe('Seconds to wait after the click (default 2, at most 30)'),
       },
     },
     async ({ x, y, wait_seconds }) => {
@@ -245,7 +239,7 @@ export async function startMcp(api) {
       } catch (e) {
         return fail(`Could not click: ${e.message}`);
       }
-      await sleep(wait_seconds * 1000);
+      await sleep(capped(wait_seconds, 30));
       const s = api.state();
       const refused = api.refusedPopups();
       return json({ url: s.url, title: s.title, videos: s.videos, popup_blocked: refused.count > before ? refused.url : null });
@@ -257,9 +251,7 @@ export async function startMcp(api) {
     {
       title: 'Show a browser window to the user',
       description:
-        'Open a visible browser window on the same browser profile, for things only the user can do: log in, solve a captcha, accept terms. ' +
-        'Tell the user what to do and to close the window when done. The login is kept (also after a restart), like in a normal browser. ' +
-        'When the window closes, the current page reloads with the login. Returns right away.',
+        'Open a visible browser window for what only the user can do (log in, a captcha). Tell them to close it when done; the login is kept and the page reloads.',
       inputSchema: {
         url: z.string().optional().describe('Page to open in the window, e.g. the site\'s login page (default: the current page)'),
       },
@@ -271,15 +263,15 @@ export async function startMcp(api) {
     'window_status',
     {
       title: 'Is the window still open?',
-      description: 'Whether the window from show_window is still open. With wait_seconds, waits up to that long for the user to close it.',
+      description: 'Whether the window from show_window is still open.',
       inputSchema: {
-        wait_seconds: z.number().min(0).max(600).default(0).describe('Wait up to this long for the window to close (default 0)'),
+        wait_seconds: waitArg('for the user to close it'),
         close: z.boolean().default(false).describe('Close the window now instead (the login made so far is kept)'),
       },
     },
     async ({ wait_seconds, close }) => {
       if (close) await api.closeWindow();
-      const until = Date.now() + wait_seconds * 1000;
+      const until = Date.now() + capped(wait_seconds);
       while (api.isWindowOpen() && Date.now() < until) await sleep(500);
       return json({ open: api.isWindowOpen() });
     }
