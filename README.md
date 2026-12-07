@@ -89,6 +89,7 @@ Tools:
 - `list_videos`: list them again, for players that load late
 - `download_video`: download one, at the default quality or the one you pick, with the file name and folder you give if you like
 - `download_status`: follow a download
+- `pause_download`, `resume_download`, `cancel_download`: pause one and go on later (also after a restart), retry a failed one, or stop it and delete what it fetched
 - `list_downloads`: past downloads, yours and the agent's, newest first, with their paths
 - `screenshot`, `click`: see the page, press play, close a cookie banner
 - `show_window`, `window_status`: a visible window for what only you can do, like a login or a captcha. The login is kept.
