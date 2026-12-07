@@ -147,7 +147,9 @@ export async function runCli(api, cli) {
     done = true;
     const line = cli.json ? JSON.stringify({ ...result, exit: code }) : human;
     // The JSON line always goes to stdout; a person's error message to stderr.
-    if (line) (cli.json || code === EXIT.ok ? process.stdout : process.stderr).write(line + '\n');
+    // Written before exiting: pipes are asynchronous on Windows.
+    const out = cli.json || code === EXIT.ok ? process.stdout : process.stderr;
+    if (line) await new Promise((r) => out.write(line + '\n', () => r()));
     await api.settle();
     app.exit(code);
   };
