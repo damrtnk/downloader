@@ -130,7 +130,7 @@ Your agent opens a page, sees the videos, and downloads the one you want. The wi
 
 | Installed from | The app's command |
 |---|---|
-| Linux, AppImage | `/path/to/downloader-linux-x64.AppImage` |
+| Linux, AppImage | `~/.local/share/downloader/downloader`, made when you first start the AppImage. It keeps working when the AppImage is renamed, moved or downloaded again. |
 | Windows | `"C:\Users\<you>\AppData\Local\Programs\downloader\Downloader.exe"` |
 | macOS | `/Applications/Downloader.app/Contents/MacOS/Downloader` |
 

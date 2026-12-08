@@ -14,6 +14,7 @@ Use the first one that exists:
 - `downloader` on PATH (Linux, the .deb)
 - `/Applications/Downloader.app/Contents/MacOS/Downloader` (macOS)
 - `C:\Users\<user>\AppData\Local\Programs\downloader\Downloader.exe` (Windows; run it as `& "<path>" ...` in PowerShell)
+- `~/.local/share/downloader/downloader` (Linux, the AppImage, once it has been started; it finds the AppImage after a rename or move)
 - An AppImage the user names, e.g. `~/Downloads/downloader-linux-x64.AppImage`
 - From the source: `<repo>/bin/downloader`
 
