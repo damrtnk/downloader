@@ -282,6 +282,14 @@ export function serveYoutube(dir) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
       return;
     }
+    // 2.27: a page whose first inline script tells whether the lists' YouTube
+    // scriptlets were already in place (set-constant on
+    // ytInitialPlayerResponse.adPlacements makes it undefined), and whether
+    // the test's own scriptlets ran next to one that throws.
+    if (host === YT_HOST && url.pathname === '/scriptlets') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(SCRIPTLETS_PAGE);
+      return;
+    }
     if (host === YT_HOST && url.pathname === '/yt/player.js') {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(PLAYER);
       return;
@@ -301,6 +309,12 @@ export function serveYoutube(dir) {
     })
   );
 }
+
+const SCRIPTLETS_PAGE = `<!DOCTYPE html><html><head><title>Scriptlets: not run</title>
+<script>
+  var ytInitialPlayerResponse = { adPlacements: [{ ad: 1 }], videoDetails: { title: 'Stand-in' } };
+  document.title = 'Scriptlets: ' + (ytInitialPlayerResponse.adPlacements === undefined ? 'in place' : 'not in place') + (window.scriptletAfterThrow ? ', after the throw' : '');
+</script></head><body style="font-family:sans-serif"><h1>Scriptlets</h1></body></html>`;
 
 // One answer: the formats (first answer), an ad segment (first answer), then
 // the asked segment of the video and the audio format, each with its init

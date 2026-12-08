@@ -15,7 +15,9 @@
 //
 // Ad boxes are hidden by the blocker's preload script, which runs in each page's
 // isolated world (pages cannot reach it) and asks the handlers below for the
-// page's hiding rules.
+// page's hiding rules. The lists' page scripts (scriptlets) run from our own
+// preload, adblock-preload.cjs, once per document before the page's own
+// scripts (2.27).
 //
 // A site is a page's host name without "www.". Blocking is on or off for a
 // site by its own choice, else by the default in Settings ("Block ads on new
@@ -27,11 +29,13 @@
 
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { ipcMain, webContents } from 'electron';
-import { ElectronBlocker } from '@ghostery/adblocker-electron';
+import { ElectronBlocker, Request } from '@ghostery/adblocker-electron';
 
 const ENGINE = new URL('./adblock/engine.bin', import.meta.url);
 const PRELOAD = createRequire(import.meta.url).resolve('@ghostery/adblocker-electron-preload');
+const SCRIPTLETS = fileURLToPath(new URL('./adblock-preload.cjs', import.meta.url));
 
 // "https://www.example.com/x" or "example.com" -> "example.com"; null when there is no web site.
 export function siteOf(text) {
@@ -53,6 +57,8 @@ export class AdBlock {
     this.file = sitesFile;
     this.defaultOn = defaultOn;
     this.engine = ElectronBlocker.deserialize(fs.readFileSync(ENGINE));
+    // For tests only: more filter lines from a file (e.g. a scriptlet that throws).
+    if (process.env.DOWNLOADER_EXTRA_FILTERS) this.engine.updateFromDiff({ added: fs.readFileSync(process.env.DOWNLOADER_EXTRA_FILTERS, 'utf8').split('\n').filter((l) => l.trim()) });
     this.off = new Set();
     this.on = new Set();
     this.popups = new Set();
@@ -129,7 +135,29 @@ export class AdBlock {
     // Hiding the ad boxes: only for this session's pages, and only where blocking is on.
     const ours = (e) => e.sender.session === ses && this.isOn(e.sender.getURL());
     ses.registerPreloadScript({ type: 'frame', filePath: PRELOAD });
-    ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (e, url, msg) => (ours(e) ? engine.onInjectCosmeticFilters(e, url, msg) : undefined));
+    // The blocker's own handler would also run the page's scriptlets, through
+    // webContents.executeJavaScript: that waits until the page has stopped
+    // loading (one did-stop-loading listener per scriptlet), so they patched a
+    // player that was already starting, and their errors went unhandled (2.27).
+    // Here it only adds the CSS; the scriptlets run from SCRIPTLETS instead.
+    const cssOnly = (e) => ({ frameId: e.frameId, processId: e.processId, sender: { insertCSS: (css, o) => e.sender.insertCSS(css, o).catch(() => {}), executeJavaScript: () => {} } });
+    ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (e, url, msg) => (ours(e) ? engine.onInjectCosmeticFilters(cssOnly(e), url, msg) : undefined));
     ipcMain.handle('@ghostery/adblocker/is-mutation-observer-enabled', (e) => ours(e) && engine.config.enableMutationObserver);
+    // The scriptlets: asked once per document by SCRIPTLETS before the page's
+    // first script; the answer must always be set (the page waits for it).
+    ses.registerPreloadScript({ type: 'frame', filePath: SCRIPTLETS });
+    // (Setting e.returnValue sends the answer, so it is set once.)
+    ipcMain.on('downloader/adblock/scriptlets', (e, url) => {
+      let scripts = [];
+      try {
+        if (e.sender.session === ses && this.isOn(e.senderFrame?.parent ? e.sender.getURL() : url)) {
+          const { hostname, domain } = Request.fromRawDetails({ url, type: 'main_frame' });
+          scripts = engine.getCosmeticsFilters({ url, hostname, domain: domain || '', getBaseRules: false, getExtendedRules: false, getRulesFromDOM: false }).scripts;
+        }
+      } catch (err) {
+        console.error('[adblock] scriptlets:', err.message);
+      }
+      e.returnValue = scripts;
+    });
   }
 }

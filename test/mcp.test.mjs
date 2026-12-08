@@ -26,7 +26,8 @@ export function probe(file) {
 }
 
 // switches: Chromium switches for the app (default: the ad hosts mapped to this machine).
-export async function connect(extraEnv = {}, switches = [HOST_RULES]) {
+// log: keep what the app writes to stderr in .log (a list of lines).
+export async function connect(extraEnv = {}, switches = [HOST_RULES], { log = false } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'downloader-test-'));
   const downloads = path.join(tmp, 'downloads');
   const transport = new StdioClientTransport({
@@ -34,8 +35,10 @@ export async function connect(extraEnv = {}, switches = [HOST_RULES]) {
     // The ad-network host names of the test pages resolve to this machine.
     args: BUILT_APP ? ['--mcp', ...switches] : switches,
     env: { ...process.env, DOWNLOADER_DIR: downloads, DOWNLOADER_PROFILE: path.join(tmp, 'profile'), ...extraEnv },
-    stderr: 'ignore',
+    stderr: log ? 'pipe' : 'ignore',
   });
+  const lines = [];
+  if (log) transport.stderr.on('data', (d) => lines.push(...String(d).split('\n').filter(Boolean)));
   const client = new Client({ name: 'test-agent', version: '0.0.1' });
   await client.connect(transport);
   const once = async (name, args) => {
@@ -52,7 +55,7 @@ export async function connect(extraEnv = {}, switches = [HOST_RULES]) {
       r = await once('download_status', { download_id: r.data.id, wait_seconds: Math.min(50, (deadline - Date.now()) / 1000) });
     return r;
   };
-  return { client, call, once, downloads, tmp, transport };
+  return { client, call, once, downloads, tmp, transport, log: lines };
 }
 
 // The middle of the area of one color in a PNG (a screenshot), or null.
