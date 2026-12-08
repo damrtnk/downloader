@@ -7,7 +7,8 @@
 - 2026-12-08: README comments done (shorter "What it won't do" and YouTube line, no sites count, the AppImage file-manager step). 2.28 (a new version shows in the app; data survives an upgrade) added and OK'd 2026-12-08, building while 2.24's research runs.
 - 2.28 done (2026-12-08). 2.24: skills.sh done; Glama listed and claimed. Glama's container can't run Chromium's sandbox: the hole `ELECTRON_DISABLE_SANDBOX` (and `-no-sandbox`, `--no-sandbox=1`, `--disable-seccomp-filter-sandbox`) is closed, `DOWNLOADER_IN_CONTAINER=1` is the one explicit exception, agent only (my choice B, 2026-12-08; `npm test` 352, `test:dist` 353; Glama's template in Docker lists 13 tools). v0.1.0 still has the hole until the next release. Glama's build green (pinned to 92afe2c), README badge, awesome-mcp-servers PR #22283 opened: 2.24 done.
 - v0.1.1 released 2026-12-08 (run 48180940537, all three systems green; `test:dist` 353 checks and the upgrade check from v0.1.0 before the tag; the skill and MCP texts now ask the user before turning the ad blocker off, for skills.sh's Snyk audit).
-- Next: my end check of milestone 2 (5 steps, on v0.1.1); then the look into why tasks took so long (asked 2026-12-07); then `/milestone` for milestone 3 (draft at the end)
+- End check 2026-12-09, my comment: the agent line pointed at the AppImage file, so a re-download saved as `downloader-linux-x64(1).AppImage` broke the agent. Fixed: the AppImage keeps a launcher at `~/.local/share/downloader/downloader` that the agent line uses and that follows renames, moves and newer copies (4e06bd4, 01e0172, 8006262; `npm test` 367, `test:dist` 374; verifier: all met). Ships in v0.1.2.
+- Next: v0.1.2 (my OK), then the rest of my end check on it; then the look into why tasks took so long (asked 2026-12-07); then `/milestone` for milestone 3 (draft at the end)
 
 ## Format
 
