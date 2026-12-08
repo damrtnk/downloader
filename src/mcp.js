@@ -1,6 +1,8 @@
 // The MCP server: the main way to use the app. An agent opens a page, sees the
 // videos the page plays, and downloads them.
 
+import net from 'node:net';
+import fs from 'node:fs';
 import { app } from 'electron';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -277,10 +279,23 @@ export async function startMcp(api) {
     }
   );
 
-  const transport = new StdioServerTransport();
+  const input = stdin();
+  const transport = new StdioServerTransport(input, process.stdout);
   await server.connect(transport);
   // When the agent goes away, so does the app.
-  process.stdin.on('end', () => app.quit());
-  process.stdin.on('close', () => app.quit());
+  input.on('end', () => app.quit());
+  input.on('close', () => app.quit());
   console.error('[mcp] downloader ready');
+}
+
+// On Windows, Electron's process.stdin is a stand-in that ends at once (its
+// main process doesn't recognise the pipe an agent starts it with), so the
+// server reads the pipe itself (proven on the windows-latest runner, task 2.4).
+function stdin() {
+  if (process.platform !== 'win32') return process.stdin;
+  try {
+    return new net.Socket({ fd: 0, readable: true, writable: false });
+  } catch {
+    return fs.createReadStream(null, { fd: 0, autoClose: false });
+  }
 }

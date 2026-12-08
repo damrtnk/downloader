@@ -20,6 +20,8 @@ const shots = path.join(root, '.proof', '2.23');
 const COMMAND = BUILT_APP ?? path.join(root, 'bin/downloader');
 
 // Runs the command line; resolves with its exit code, stdout and stderr.
+// On Windows, Electron writes an empty line (\r\n) to stdout at every start;
+// lines drops it.
 export function cli(args, { env = {}, cwd, killAfter } = {}) {
   return new Promise((resolve) => {
     const p = spawn(COMMAND, args, { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -29,7 +31,7 @@ export function cli(args, { env = {}, cwd, killAfter } = {}) {
     p.stderr.on('data', (d) => (err += d));
     const started = Date.now();
     if (killAfter) killAfter(p);
-    p.on('exit', (code) => resolve({ code, out, err, lines: out.split('\n').filter(Boolean), ms: Date.now() - started }));
+    p.on('exit', (code) => resolve({ code, out, err, lines: out.split('\n').map((l) => l.trim()).filter(Boolean), ms: Date.now() - started }));
   });
 }
 const result = (r) => (r.lines.length === 1 ? JSON.parse(r.lines[0]) : null);
