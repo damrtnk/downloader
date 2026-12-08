@@ -30,7 +30,7 @@ export async function startMcp(api) {
         'Videos show up as the page loads them; if none do, take a screenshot and click Play or a cookie banner, then list_videos. ' +
         'The list starts with the main video (main: true); ads are left out. DRM-protected and encrypted videos are refused on purpose. ' +
         'Waits stop after ' + MAX_WAIT + ' s per call so no call times out: then call download_status again. ' +
-        'Login or captcha: show_window lets the user do it; the login is kept. A page that will not play with the ad blocker: set_ad_blocking(on: false). ' +
+        'Login or captcha: show_window lets the user do it; the login is kept. A page that will not play with the ad blocker: ask the user before set_ad_blocking(on: false). ' +
         'list_downloads is the history of past downloads, not the videos on a page.',
     }
   );
@@ -78,7 +78,7 @@ export async function startMcp(api) {
     {
       title: 'Turn the ad blocker on or off for a site',
       description:
-        'The ad blocker is on for every site by default. Turn it off for a site whose page will not play or asks for it, or back on. Remembered; the open page reloads.',
+        'The ad blocker is on for every site by default. Turn it off for a site whose page will not play, only when the user agrees, or back on. Remembered; the open page reloads.',
       inputSchema: {
         on: z.boolean().describe('true: block ads on the site; false: allow them'),
         site: z.string().optional().describe('The site, as a host name or a page address, e.g. "example.com" (default: the open page\'s site)'),

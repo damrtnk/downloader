@@ -43,7 +43,7 @@ If the `downloader` MCP tools are there, the usual flow:
 2. `download_video(video_id)` starts it and answers at once with a download `id` and the `file` path. Or `download_video(page_url)` alone: opens the page and takes its main video in one call.
 3. `download_status(download_id, wait_seconds: 30)` until `state` is `done`. Every wait stops after 50 s so no call times out; just call again.
 
-When nothing shows up: `screenshot`, then `click` at the Play button or the cookie banner's button (screenshot pixels), then `list_videos`. If a click set off a pop-up ad, the ad blocker refused it and `popup_blocked` has its address; `open_page` it only if you need that page. A page that won't play with the ad blocker: `set_ad_blocking(on: false)` for its site.
+When nothing shows up: `screenshot`, then `click` at the Play button or the cookie banner's button (screenshot pixels), then `list_videos`. If a click set off a pop-up ad, the ad blocker refused it and `popup_blocked` has its address; `open_page` it only if you need that page. A page that won't play with the ad blocker: tell the user, and turn it off for that site (`set_ad_blocking(on: false)`) only if they say so.
 
 A login or captcha: `show_window(url)` opens a window for the user. Tell them to log in and close it; the login is kept for next time.
 
