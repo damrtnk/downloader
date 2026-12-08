@@ -2,7 +2,10 @@
 // before the page's own scripts. A stand-in page served as www.youtube.com
 // (the YouTube stand-in's HTTPS server) whose first inline script reports
 // whether the lists' set-constant on ytInitialPlayerResponse.adPlacements was
-// already in place. A test filter file adds a scriptlet that throws (no-xhr-if
+// already in place, and that JSON.parse, wrapped by two of the lists'
+// json-prune scriptlets, still answers toString (run as plain global scripts,
+// their shared helpers looped into a RangeError and YouTube never started). A
+// test filter file adds a scriptlet that throws (no-xhr-if
 // with a broken pattern) and one that sets scriptletAfterThrow: the page sees
 // the second, and the app's stderr has no "Script failed to execute",
 // unhandled rejection or MaxListenersExceededWarning. With blocking off for

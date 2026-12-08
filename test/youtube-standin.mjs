@@ -285,7 +285,8 @@ export function serveYoutube(dir) {
     // 2.27: a page whose first inline script tells whether the lists' YouTube
     // scriptlets were already in place (set-constant on
     // ytInitialPlayerResponse.adPlacements makes it undefined), and whether
-    // the test's own scriptlets ran next to one that throws.
+    // the test's own scriptlets ran next to one that throws, and whether
+    // JSON.parse (wrapped by two json-prune scriptlets) still answers toString.
     if (host === YT_HOST && url.pathname === '/scriptlets') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(SCRIPTLETS_PAGE);
       return;
@@ -313,7 +314,9 @@ export function serveYoutube(dir) {
 const SCRIPTLETS_PAGE = `<!DOCTYPE html><html><head><title>Scriptlets: not run</title>
 <script>
   var ytInitialPlayerResponse = { adPlacements: [{ ad: 1 }], videoDetails: { title: 'Stand-in' } };
-  document.title = 'Scriptlets: ' + (ytInitialPlayerResponse.adPlacements === undefined ? 'in place' : 'not in place') + (window.scriptletAfterThrow ? ', after the throw' : '');
+  var broken = '';
+  try { Function.prototype.toString.call(JSON.parse); } catch (e) { broken = ', ' + e.name; }
+  document.title = 'Scriptlets: ' + (ytInitialPlayerResponse.adPlacements === undefined ? 'in place' : 'not in place') + (window.scriptletAfterThrow ? ', after the throw' : '') + broken;
 </script></head><body style="font-family:sans-serif"><h1>Scriptlets</h1></body></html>`;
 
 // One answer: the formats (first answer), an ad segment (first answer), then
