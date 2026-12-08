@@ -588,3 +588,9 @@ Before the reload after asking for a quality, 1080p failed in 2 of 4 runs (stuck
 - The downloader on the blog's `/projects` (a blog task).
 - YouTube embeds on other sites: the same capture, with the embed's video id on youtube.com/watch.
 - Size and speed (asked by me 2026-12-06, after v0.1.0): a much smaller app (AppImage 142 MB today; unpacked 368 MB, of which the ffmpeg binary is about 77 MB), an app that feels extremely fast (start, page loads, the panel), and faster downloads (more parts at once, YouTube faster than about 10 s per minute of video). A candidate for the next milestone.
+
+### 2026-12-08 — 2.24: where agents find the app
+
+- skills.sh: no submission; a page appears after an install through the `skills` CLI (telemetry, public repos only): https://skills.sh/damrtnk/downloader/downloader.
+- Glama: https://glama.ai/mcp/servers → "Add Server" (name, 1–2 sentence description, repo URL) → approved by email → claim on the server page → Admin → Dockerfile. The form, green on 2026-12-08: Build steps `["apt-get update && apt-get install -y --no-install-recommends libgtk-3-0t64 libnss3 libgbm1 libasound2t64 && rm -rf /var/lib/apt/lists/*", "npm ci && node node_modules/electron/install.js", "useradd -m app"]`; CMD arguments `["mcp-proxy", "--", "runuser", "-u", "app", "--", "env", "DOWNLOADER_IN_CONTAINER=1", "bin/downloader-mcp"]`. Trap: Glama builds the head commit it last synced, not GitHub's current one; the first build took an old commit without the switch ("SUID sandbox helper ... aborting"). Pin the commit, or press "sync" first.
+- awesome-mcp-servers: a one-line PR (alphabetical, link text `owner/repo`, the Glama score badge, only the legend's emoji), and the repo's README must link back to Glama: PR #22283.
