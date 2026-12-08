@@ -23,6 +23,7 @@ import { build, serve, DURATION, BUILT_APP } from './fixtures.mjs';
 import { connect } from './mcp.test.mjs';
 import { launch, windowShot } from './gui.test.mjs';
 import { describeCookie } from './login.test.mjs';
+import { cli } from './cli.test.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shotArg = process.argv.indexOf('--shot');
@@ -91,6 +92,37 @@ async function agentPath(site) {
   }
 }
 
+// The command line, as an agent runs it: stdout is a pipe, one JSON line.
+// On Windows the app is a GUI program; this checks its output reaches a pipe.
+async function commandLine(site) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'downloader-smoke-cli-'));
+  const env = { DOWNLOADER_DIR: path.join(tmp, 'downloads'), DOWNLOADER_PROFILE: path.join(tmp, 'profile') };
+  const json = (r) => {
+    try {
+      return r.lines.length === 1 ? JSON.parse(r.lines[0]) : null;
+    } catch {
+      return null;
+    }
+  };
+  try {
+    let r = await cli(['list', site.url, '--json'], { env });
+    const listed = json(r);
+    check(`list prints one JSON line and exits ${r.code}: ${listed?.videos?.length} videos`, () =>
+      assert.ok(r.code === 0 && listed?.ok && listed.videos.length === 8, `exit ${r.code}, stdout: ${r.out.slice(0, 300)} stderr: ${r.err.slice(0, 300)}`)
+    );
+    r = await cli(['get', site.url, '--json', '--dir', path.join(tmp, 'clips')], { env });
+    const got = json(r);
+    check(`get downloads the main video and exits ${r.code}: ${got?.file && path.basename(got.file)} (${got?.size_mb} MB)`, () => {
+      assert.ok(r.code === 0 && got?.ok && fs.existsSync(got.file), `exit ${r.code}, stdout: ${r.out.slice(0, 300)} stderr: ${r.err.slice(0, 300)}`);
+      assert.ok(probe(got.file).plays);
+    });
+    r = await cli(['get', '--json'], { env });
+    check(`get with no address exits ${r.code}`, () => assert.equal(r.code, 2));
+  } finally {
+    rm(tmp);
+  }
+}
+
 async function windowPath(site) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'downloader-smoke-'));
   const app = await launch({ DOWNLOADER_DIR: path.join(tmp, 'downloads'), DOWNLOADER_PROFILE: path.join(tmp, 'profile') });
@@ -103,6 +135,9 @@ async function windowPath(site) {
     await page.waitForTimeout(1500); // let the video play a bit
     fs.mkdirSync(path.dirname(shot), { recursive: true });
     await windowShot(app, site.url, shot);
+    // Settings, "Use from an agent" fills in this copy's command.
+    const setup = await page.evaluate(() => window.api.agentSetup());
+    console.log(`  - the Settings card's command: ${setup?.command}`);
     check(`the window lists the 8 videos; screenshot: ${path.relative(root, shot)} (${fs.statSync(shot).size} bytes)`, () =>
       assert.ok(fs.statSync(shot).size > 10000)
     );
@@ -180,6 +215,8 @@ const site = await serve(fixtures);
 try {
   console.log('\nAgent (MCP)');
   await agentPath(site);
+  console.log('\nCommand line');
+  await commandLine(site);
   console.log('\nWindow');
   await windowPath(site);
   console.log('\nLogin, kept encrypted');

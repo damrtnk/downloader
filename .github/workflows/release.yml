@@ -110,6 +110,7 @@ jobs:
             throw "not installed at $app"
           }
           "installed: $app"
+          Get-ChildItem (Split-Path $app) -Recurse -Filter ffmpeg.exe | Select-Object -ExpandProperty FullName
           $env:DOWNLOADER_APP = $app
           node test/smoke.mjs --shot .proof/2.4/window-windows.png
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,6 +130,8 @@ jobs:
           grep -q 'Signature=adhoc' codesign.txt
           codesign --verify --deep --strict --verbose=2 /Applications/Downloader.app
           file /Applications/Downloader.app/Contents/MacOS/Downloader
+          ffmpeg=/Applications/Downloader.app/Contents/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg
+          codesign -dv "$ffmpeg" 2>&1 || echo "ffmpeg is not signed"
           DOWNLOADER_APP=/Applications/Downloader.app/Contents/MacOS/Downloader node test/smoke.mjs --shot .proof/2.4/window-macos.png
 
       - name: Upload the window screenshot
