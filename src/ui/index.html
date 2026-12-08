@@ -199,6 +199,17 @@
     #panel-foot .spacer { flex: 1; }
     #panel-foot button.icon[aria-pressed="true"] { background: var(--hover); }
 
+    /* A new version is out: a strip above the bottom bar, in every view. */
+    #update-note { flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 6px 7px 12px; border-top: 1px solid var(--line); background: var(--card); font-size: 13px; }
+    #update-note[hidden] { display: none; }
+    #update-note svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--ok); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    #update-note .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    #update-note button { height: 26px; padding: 0 10px; border-radius: 13px; font-size: 13px; }
+    #update-note button.get { background: var(--ink); color: var(--ink-text); font-weight: 600; }
+    #update-note button.get:hover { opacity: .85; }
+    #update-note button.x { width: 26px; padding: 0; background: none; color: var(--muted); font-size: 16px; }
+    #update-note button.x:hover { background: var(--hover); color: var(--text); }
+
     /* Settings: one card per topic, each with its heading. */
     .view-head { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
     .view-head h1 { font-size: 16px; font-weight: 600; margin: 0; }
@@ -377,6 +388,11 @@
           <div class="agent-line"><pre id="agent-line"></pre><button type="button" class="soft small" id="agent-copy">Copy</button></div>
           <p class="hint">ChatGPT on the web can't use apps on your computer. Use the ChatGPT desktop app or Codex.</p>
         </div>
+        <div class="card" id="card-updates">
+          <h3>Updates</h3>
+          <label class="switch"><span class="text">Check for new versions<small>Once at start, asks GitHub for the latest release. No account, no analytics.</small></span><input type="checkbox" id="updates"></label>
+          <p class="hint" id="version"></p>
+        </div>
         <p class="shared">These settings are shared with the agent (MCP): it saves to the same folder and picks the same quality.</p>
       </section>
       <section id="hist" hidden>
@@ -409,6 +425,7 @@
         </div>
       </section>
     </div>
+    <div id="update-note" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v8M8.5 12l3.5 3.5 3.5-3.5"/></svg><span class="what"></span><button type="button" class="get">Download</button><button type="button" class="x" title="Close" aria-label="Close">×</button></div>
     <footer id="panel-foot">
       <button type="button" class="icon" id="open-settings" title="Settings" aria-label="Settings" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M21.1 10.6v2.8l-2.5.3-.8 1.9 1.6 2-2 2-2-1.6-1.9.8-.3 2.5h-2.8l-.3-2.5-1.9-.8-2 1.6-2-2 1.6-2-.8-1.9-2.5-.3v-2.8l2.5-.3.8-1.9-1.6-2 2-2 2 1.6 1.9-.8.3-2.5h2.8l.3 2.5 1.9.8 2-1.6 2 2-1.6 2 .8 1.9z"/><circle cx="12" cy="12" r="3"/></svg></button>
       <span class="spacer"></span>

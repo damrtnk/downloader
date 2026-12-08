@@ -34,6 +34,7 @@ export const DEFAULTS = Object.freeze({
   history: true, // keep a list of finished downloads (history.js)
   pages: true, // remember the pages opened in the window
   searches: true, // remember the searches typed in the address bar
+  updates: true, // the window asks once at start whether a new version is out (update.js)
 });
 
 // Keeps only known keys with valid values; anything else falls back to the default.
@@ -43,7 +44,7 @@ export function clean(raw = {}) {
   if (typeof raw.folder === 'string' && path.isAbsolute(raw.folder)) s.folder = raw.folder;
   if (QUALITIES.includes(raw.quality)) s.quality = raw.quality;
   if (Number.isInteger(raw.parallel) && raw.parallel >= 1 && raw.parallel <= MAX_PARALLEL) s.parallel = raw.parallel;
-  for (const k of ['notify', 'adblock', 'history', 'pages', 'searches']) if (typeof raw[k] === 'boolean') s[k] = raw[k];
+  for (const k of ['notify', 'adblock', 'history', 'pages', 'searches', 'updates']) if (typeof raw[k] === 'boolean') s[k] = raw[k];
   return s;
 }
 

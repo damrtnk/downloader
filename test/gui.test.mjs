@@ -144,7 +144,9 @@ export async function launch(env, switches = [HOST_RULES], { log = false } = {})
   // The ad-network host names of the test pages resolve to this machine.
   const [command, args] = BUILT_APP ? [BUILT_APP, [debug, ...switches]] : [path.join(root, 'node_modules/.bin/electron'), [root, debug, ...switches]];
   const proc = spawn(command, args, {
-    env: { ...process.env, ...env },
+    // The check for a new version goes to a closed local port, so no test asks
+    // GitHub (update.test.mjs runs a stand-in release server instead).
+    env: { DOWNLOADER_UPDATE_URL: 'http://127.0.0.1:2/releases/latest', ...process.env, ...env },
     stdio: ['ignore', 'ignore', log ? 'pipe' : 'ignore'],
   });
   const lines = [];

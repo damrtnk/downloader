@@ -19,6 +19,9 @@ $('#shield').addEventListener('click', () => window.api.toggleAdBlocking());
 $('#popup-note .open').addEventListener('click', () => window.api.popup('open'));
 $('#popup-note .allow').addEventListener('click', () => window.api.popup('allow'));
 $('#popup-note .x').addEventListener('click', () => window.api.popup('dismiss'));
+// A new version is out: Download opens its release page; × hides it for that version.
+$('#update-note .get').addEventListener('click', () => window.api.update('open'));
+$('#update-note .x').addEventListener('click', () => window.api.update('dismiss'));
 $('#marks').addEventListener('click', (e) => {
   const mark = e.target.closest('.mark');
   if (!mark) return;
@@ -306,7 +309,7 @@ $('#theme').addEventListener('click', (e) => {
 });
 $('#quality').addEventListener('change', (e) => e.target.name === 'quality' && save({ quality: e.target.value }));
 $('#parallel').addEventListener('change', (e) => save({ parallel: Number(e.target.value) }));
-const SWITCHES = ['notify', 'adblock', 'history', 'pages', 'searches'];
+const SWITCHES = ['notify', 'adblock', 'history', 'pages', 'searches', 'updates'];
 for (const key of SWITCHES) $(`#${key}`).addEventListener('change', (e) => save({ [key]: e.target.checked }));
 $('#folder-change').addEventListener('click', () => window.api.pickFolder());
 
@@ -355,6 +358,9 @@ function render(s) {
   renderTabs(s);
   renderBar(s);
   renderSettings(s.settings);
+  $('#version').textContent = `This is version ${s.version}.`;
+  $('#update-note').hidden = !s.update;
+  if (s.update) $('#update-note .what').textContent = `Downloader v${s.update.version} is out`;
   if (view === 'hist') loadHistory(false);
   renderRunning(s);
   // A tab switch always shows that tab's address; otherwise the bar is left alone while you type in it.

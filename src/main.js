@@ -19,6 +19,7 @@ import { frameOfFile, mediaDuration } from './frames.js';
 import { watchClicks, lastClick, judgePopup, isAdPopup } from './popups.js';
 import { parseCli, runCli, agentCommand } from './cli.js';
 import { agentLines } from './agents.js';
+import { Updates } from './update.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The command line (get, list, help): parsed first, so a usage error or help
@@ -208,6 +209,8 @@ app.whenReady().then(async () => {
     historyWork.add(p);
     p.finally(() => historyWork.delete(p));
   };
+  // A new version (update.js): the window only; the agent and the command line never ask.
+  const updates = MCP ? null : new Updates(path.join(app.getPath('userData'), 'update.json'), app.getVersion());
   const pageHistory = MCP ? null : new PageHistory(path.join(app.getPath('userData'), 'pages.json'), () => settings.get());
   // Every finished download, when History is on. Its thumbnail: the card's,
   // else one frame of the saved file (the agent's cards have no pictures).
@@ -337,6 +340,9 @@ app.whenReady().then(async () => {
       settings: settings.public(),
       // History's lists are fetched when they change (history-downloads, history-pages).
       history_rev: { downloads: downloadHistory.rev, pages: pageHistory?.rev ?? 0 },
+      version: app.getVersion(),
+      // A newer release than this one, until its note is closed (or the check turned off).
+      update: updates?.offer && settings.get().updates ? { version: updates.offer.version, url: updates.offer.url } : null,
     };
   };
   const push = () => {
@@ -355,6 +361,13 @@ app.whenReady().then(async () => {
     push();
   };
   settings.on('change', applySettings);
+
+  // Once per start, when "Check for new versions" is on (also if it is turned on later).
+  const checkUpdates = () => {
+    if (!updates || updates.checked || !settings.get().updates) return;
+    updates.check((line) => process.env.DOWNLOADER_DEBUG && console.error(`[update] ${line}`)).then((show) => show && push());
+  };
+  settings.on('change', checkUpdates);
   nativeTheme.on('updated', applySettings);
 
   // A notification when a download is done (Settings, on by default). Only the
@@ -731,6 +744,18 @@ app.whenReady().then(async () => {
     if (MCP) return void tab.wc.loadURL(url).catch(() => {});
     openPage(newTab({ focusBar: false }), url).catch(() => {});
   });
+  // The "new version" note: Download opens the release page in the system's
+  // browser (DOWNLOADER_NO_OPEN=1, the tests: only "[open-url] <url>" on
+  // stderr); close hides it for this version, also after a restart.
+  ipcMain.handle('update', async (e, action) => {
+    if (!fromUi(e) || !updates?.offer || !['open', 'dismiss'].includes(action)) return;
+    if (action === 'dismiss') {
+      updates.dismiss();
+      return push();
+    }
+    console.error(`[open-url] ${updates.offer.url}`);
+    if (process.env.DOWNLOADER_NO_OPEN !== '1') await shell.openExternal(updates.offer.url).catch(() => {});
+  });
   ipcMain.handle('adblock-toggle', (e) => {
     const url = current.wc.getURL();
     if (!fromUi(e) || !siteOf(url)) return;
@@ -741,7 +766,7 @@ app.whenReady().then(async () => {
   // in the system's dialog through the same path (settings-pick-folder).
   ipcMain.handle('settings-set', (e, patch) => {
     if (!fromUi(e) || !patch || typeof patch !== 'object') return null;
-    const allowed = Object.fromEntries(Object.entries(patch).filter(([k]) => ['theme', 'quality', 'parallel', 'notify', 'adblock', 'history', 'pages', 'searches', 'folder'].includes(k)));
+    const allowed = Object.fromEntries(Object.entries(patch).filter(([k]) => ['theme', 'quality', 'parallel', 'notify', 'adblock', 'history', 'pages', 'searches', 'updates', 'folder'].includes(k)));
     if (settings.envDir) delete allowed.folder; // DOWNLOADER_DIR wins for this run
     settings.set(allowed);
     return settings.public();
@@ -886,6 +911,7 @@ app.whenReady().then(async () => {
 
   await win.loadFile(path.join(here, 'ui', 'index.html'));
   push();
+  checkUpdates();
 
   if (CLI) await runCli(api, CLI);
   else if (MCP) await (await import('./mcp.js')).startMcp(api);

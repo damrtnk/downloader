@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('api', {
   removeBookmark: (url) => ipcRenderer.invoke('bookmark-remove', url),
   toggleAdBlocking: () => ipcRenderer.invoke('adblock-toggle'),
   popup: (action) => ipcRenderer.invoke('popup', action),
+  // The "new version" note: 'open' (the release page) or 'dismiss'.
+  update: (action) => ipcRenderer.invoke('update', action),
   setSettings: (patch) => ipcRenderer.invoke('settings-set', patch),
   pickFolder: () => ipcRenderer.invoke('settings-pick-folder'),
   // "Use from an agent": each agent's line with this app's real command, and Copy.
