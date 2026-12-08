@@ -66,11 +66,12 @@ const clickIn = async (find) => {
   await mouse(r.x, r.y);
   return r.href;
 };
-const STATE = `(() => { const p = document.querySelector('#movie_player'); const v = p && p.querySelector('video'); return { url: location.href, t: v ? v.currentTime : null, paused: v ? v.paused : null, ad: !!(p && p.classList.contains('ad-showing')), skip: !!document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern') }; })()`;
+const STATE = `(() => { const p = document.querySelector('#movie_player'); const v = p && p.querySelector('video'); return { url: location.href, doc: performance.timeOrigin, t: v ? v.currentTime : null, paused: v ? v.paused : null, ad: !!(p && p.classList.contains('ad-showing')), skip: !!document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern') }; })()`;
 
 // One visit: watch the player up to 75 s; done when the main video's time has
-// moved on by 3 s while no ad shows.
-async function watch(label) {
+// moved on by 3 s while no ad shows. arrived(state): the visit's page is the
+// one showing (another video, or a new document after a reload).
+async function watch(label, arrived) {
   let ad = false;
   let base = null;
   let last = null;
@@ -78,7 +79,7 @@ async function watch(label) {
   while (Date.now() - start < 75000) {
     await sleep(1000);
     last = await inPage(STATE).catch(() => null);
-    if (!last || !/\/watch\?v=/.test(last.url)) continue;
+    if (!last || !/\/watch\?v=/.test(last.url) || !arrived(last)) continue;
     if (last.ad) {
       ad = true;
       base = null;
@@ -124,20 +125,27 @@ try {
     const result = `[...document.querySelectorAll('ytd-video-renderer a#video-title, ytd-video-renderer a#thumbnail')].find((a) => a.href && a.href.includes('/watch?v=') && a.offsetParent)`;
     await (await session()).waitFor(`!!(${result})`, 20000).catch(() => {});
     await sleep(1500);
+    let before = await inPage(STATE).catch(() => null);
+    const vid = (u) => (u ? new URL(u).searchParams.get('v') : null);
+    const other = (b) => (st) => vid(st.url) !== vid(b?.url);
     await clickIn(result);
-    await done(await watch('search'));
+    await done(await watch('search', other(before)));
+    const first = visits.at(-1).url;
     // 2. A recommended video.
     const rec = `[...document.querySelectorAll('#secondary a[href*="/watch?v="], #related a[href*="/watch?v="]')].find((a) => a.offsetParent && !a.href.includes(new URLSearchParams(location.search).get('v')) && a.getBoundingClientRect().width > 60)`;
     await (await session()).waitFor(`!!(${rec})`, 20000).catch(() => {});
+    before = await inPage(STATE).catch(() => null);
     await clickIn(rec);
-    await done(await watch('recommended'));
+    await done(await watch('recommended', other(before)));
+    const second = visits.at(-1).url;
     // 3. Back, 4. Forward, 5. Reload: the window's own buttons.
     await ui.click('#back');
-    await done(await watch('back'));
+    await done(await watch('back', (st) => vid(st.url) === vid(first)));
     await ui.click('#forward');
-    await done(await watch('forward'));
+    await done(await watch('forward', (st) => vid(st.url) === vid(second)));
+    before = await inPage(STATE).catch(() => null);
     await ui.click('#reload');
-    await done(await watch('reload'));
+    await done(await watch('reload', (st) => st.doc !== before?.doc));
     // Home, for the next round's search.
     await inPage(`document.querySelector('a#logo')?.click()`).catch(() => {});
     await sleep(3000);
