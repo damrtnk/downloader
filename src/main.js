@@ -83,7 +83,7 @@ else if (sandboxOffBy) refuse(refusal(sandboxOffBy));
 // the app opens anything. About 30 ms.
 async function sandboxHolds() {
   if (process.platform !== 'linux' || OFF_IN_CONTAINER) return true;
-  const probe = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const probe = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
   let gap;
   try {
     await probe.webContents.loadURL('about:blank');
@@ -177,6 +177,8 @@ const background = () => BACKGROUND[nativeTheme.shouldUseDarkColors ? 'dark' : '
 const tabBackground = (wc) => (wc.getURL() ? '#ffffff' : background());
 
 app.whenReady().then(async () => {
+  // First: the start-up check below opens a page in this session too.
+  lockDown(session.defaultSession);
   if (!(await sandboxHolds())) return;
   const settings = new Settings(SETTINGS_FILE, { downloads: app.getPath('downloads'), envDir: process.env.DOWNLOADER_DIR });
   // Appearance: System, Light or Dark, for the app's own UI and for pages
@@ -197,7 +199,6 @@ app.whenReady().then(async () => {
   // The app's own UI never leaves its local page (it has the app's controls).
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  lockDown(session.defaultSession);
 
   const ses = session.fromPartition('persist:browser');
   lockDown(ses);
