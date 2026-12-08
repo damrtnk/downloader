@@ -13,7 +13,7 @@
 // the files, so every runner has what it needs after `npm ci`.
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -57,6 +57,36 @@ const rm = (dir) => {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   } catch {} // Windows can hold a file of a just-closed app a little longer.
 };
+
+// The first start as an MCP server, by hand: answers initialize, or the test
+// prints what the app wrote and how it ended (an agent sees none of it).
+async function firstStart() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'downloader-smoke-start-'));
+  const [command, args] = BUILT_APP ? [BUILT_APP, ['--mcp']] : [path.join(root, 'bin/downloader-mcp'), []];
+  const p = spawn(command, args, {
+    env: { ...process.env, DOWNLOADER_PROFILE: path.join(tmp, 'profile'), DOWNLOADER_DIR: path.join(tmp, 'downloads'), ELECTRON_ENABLE_LOGGING: '1' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let out = '';
+  let err = '';
+  p.stdout.on('data', (d) => (out += d));
+  p.stderr.on('data', (d) => (err += d));
+  const exited = new Promise((r) => p.on('exit', (code, sig) => r(`exit ${code ?? sig}`)));
+  p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke', version: '0' } } })}\n`);
+  const started = Date.now();
+  while (!out.includes('"id":1') && p.exitCode === null && p.signalCode === null && Date.now() - started < 60000) await new Promise((r) => setTimeout(r, 200));
+  const answered = out.includes('"id":1');
+  const ms = Date.now() - started;
+  p.stdin.end();
+  const how = await Promise.race([exited, new Promise((r) => setTimeout(() => r('still running'), 10000))]);
+  if (p.exitCode === null) p.kill();
+  rm(tmp);
+  if (!answered) {
+    console.error(`  stdout: ${out.slice(-3000)}\n  stderr: ${err.slice(-6000)}`);
+    throw new Error(`--mcp did not answer initialize (${how} after ${ms} ms)`);
+  }
+  check(`--mcp answers initialize over stdio in ${(ms / 1000).toFixed(1)} s, then ${how} when stdin closes`, () => {});
+}
 
 async function agentPath(site) {
   const { client, call, tmp } = await connect();
@@ -214,6 +244,7 @@ build(fixtures);
 const site = await serve(fixtures);
 try {
   console.log('\nAgent (MCP)');
+  await firstStart();
   await agentPath(site);
   console.log('\nCommand line');
   await commandLine(site);
