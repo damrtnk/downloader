@@ -122,6 +122,8 @@ A site that won't play, or says to turn off your ad blocker: click the shield in
 
 Your agent opens a page, sees the videos, and downloads the one you want. The window stays hidden. It works in any agent that runs local tools: over MCP, or as a plain command.
 
+[![damrtnk/downloader MCP server](https://glama.ai/mcp/servers/damrtnk/downloader/badges/score.svg)](https://glama.ai/mcp/servers/damrtnk/downloader)
+
 **The easy way:** open Settings in the app, go to "Use from an agent", pick your agent and copy its line. The path to the app is already filled in.
 
 **By hand:** below, `downloader` is the app's command, as the .deb installs it. Anywhere else, use the app's full path:
@@ -222,7 +224,7 @@ Exit codes: 0 done, 1 download failed, 2 bad arguments, 3 no video to download, 
 
 A skill tells your agent all of this: [`skills/downloader/SKILL.md`](skills/downloader/SKILL.md).
 
-- Most agents at once: `npx skills add damrtnk/downloader`
+- Most agents at once: `npx skills add damrtnk/downloader` ([on skills.sh](https://skills.sh/damrtnk/downloader/downloader))
 - Claude Code: copy the `downloader` folder into `~/.claude/skills/`
 - Pi and other agents that read the shared Agent Skills folder: copy it into `~/.agents/skills/`
 
