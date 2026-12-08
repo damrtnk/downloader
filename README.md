@@ -132,7 +132,7 @@ downloader get https://example.com/watch/123 --json
 downloader list https://example.com/watch/123 --json
 ```
 
-`get` saves the page's main video and prints one JSON line with the file's path. `list` prints the videos on the page. Options: `--quality 720p`, `--name "File name"`, `--dir <folder>`, `--video <url from list>`. Exit codes: 0 done, 1 download failed, 2 bad arguments, 3 no video to download, 4 the page didn't open. `downloader help` has the rest. On Windows, in PowerShell: `& "C:\...\Downloader.exe" get <page-url> --json`.
+`get` saves the page's main video and prints one JSON line with the file's path. `list` prints the videos on the page. Options: `--quality=720p`, `--name="File name"`, `--dir=<folder>`, `--video=<url from list>`. Write each value after `=`: on Windows the app quits at once (exit code -1) when a separate word follows the page address. Exit codes: 0 done, 1 download failed, 2 bad arguments, 3 no video to download, 4 the page didn't open. `downloader help` has the rest. On Windows, in PowerShell: `& "C:\...\Downloader.exe" get <page-url> --json`.
 
 A skill tells your agent all of this: [`skills/downloader/SKILL.md`](skills/downloader/SKILL.md). Claude Code: copy the `downloader` folder into `~/.claude/skills/`. Pi and other agents that read the shared Agent Skills folder: into `~/.agents/skills/`. Or for most agents at once: `npx skills add damrtnk/downloader`.
 

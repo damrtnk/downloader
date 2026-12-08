@@ -24,10 +24,10 @@ If none is there, ask the user where it is, or point them to https://github.com/
 ```sh
 downloader get <page-url> --json                 # the page's main video
 downloader list <page-url> --json                # the videos on the page
-downloader get <page-url> --video <url> --json   # one from list, by its url
+downloader get <page-url> --video=<url> --json   # one from list, by its url
 ```
 
-Options for `get`: `--quality 720p` (one of the video's qualities from `list`), `--name "File name"`, `--dir <folder>`, `--wait <seconds>` (how long to wait for videos to show up, default 20). Without `--quality`, `--dir` or `--name` it uses the app's Settings: 1080p or the next lower, the Downloads folder, the page title.
+Options for `get`: `--quality=720p` (one of the video's qualities from `list`), `--name="File name"`, `--dir=<folder>`, `--wait=<seconds>` (how long to wait for videos to show up, default 20). Without `--quality`, `--dir` or `--name` it uses the app's Settings: 1080p or the next lower, the Downloads folder, the page title. Always write the value after `=`: on Windows the app quits at once (exit code -1, no output) when a separate word follows the page address.
 
 The result is one JSON line on stdout. `get` gives `file` (the saved path), `quality`, `size_mb`, `duration_s`. `list` gives `videos`, main one first (`main: true`), each with `url`, `kind`, `qualities`, `can_download` and, when it can't, `reason`.
 

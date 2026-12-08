@@ -1,6 +1,9 @@
 // The command line, for agents that prefer a shell to MCP:
-//   downloader get <page-url> [--quality 720p] [--name ..] [--dir ..] [--video <url>] [--wait 20] [--json]
-//   downloader list <page-url> [--wait 20] [--json]
+//   downloader get <page-url> [--quality=720p] [--name=..] [--dir=..] [--video=<url>] [--wait=20] [--json]
+//   downloader list <page-url> [--wait=20] [--json]
+// Options take their value after '=': on Windows, Electron quits at once (exit
+// code -1, before any of this code runs) when a separate word follows the page
+// address (CVE-2018-1000006 guard, shell/app/command_line_args.cc).
 // It runs the app's own core hidden, on the agent's profile (logins made in
 // show_window count), and prints one result: a JSON line with --json. Its
 // downloads go to History as the agent's. Also: the helpers open_page and
@@ -25,13 +28,17 @@ Usage:
 
 Options:
   --json             print one JSON line as the result
-  --quality <q>      e.g. 720p (default: Settings, 1080p or the next lower)
-  --name <name>      file name without extension (default: the page title)
-  --dir <folder>     folder to save into (default: Settings, ~/Downloads)
-  --video <url>      download this video (its url from "list") instead of
+  --quality=<q>      e.g. 720p (default: Settings, 1080p or the next lower)
+  --name=<name>      file name without extension (default: the page title)
+  --dir=<folder>     folder to save into (default: Settings, ~/Downloads)
+  --video=<url>      download this video (its url from "list") instead of
                      the main one
-  --wait <seconds>   wait at most this long for videos to show up (default 20)
+  --wait=<seconds>   wait at most this long for videos to show up (default 20)
   --show             show the window while it works
+
+Write each option's value after "=" (--dir=<folder>, not --dir <folder>):
+on Windows the app quits at once, with exit code -1, when a separate word
+follows the page address.
 
 Exit codes: 0 done, 1 download failed, 2 bad arguments, 3 no video to
 download (none found, DRM or unsupported), 4 the page did not open,
@@ -64,7 +71,7 @@ export function parseCli(argv) {
     else usage(`--${key} needs a value.`, opts);
   }
   if (rest.length !== 1) usage(rest.length ? `Unexpected: ${rest.slice(1).join(' ')}` : `${cmd} needs a page address.`, opts);
-  if (opts.wait !== undefined && !(Number(opts.wait) >= 0)) usage('--wait takes seconds, e.g. --wait 30', opts);
+  if (opts.wait !== undefined && !(Number(opts.wait) >= 0)) usage('--wait takes seconds, e.g. --wait=30', opts);
   return { cmd, url: rest[0], ...opts, wait: opts.wait !== undefined ? Number(opts.wait) : 20 };
 }
 

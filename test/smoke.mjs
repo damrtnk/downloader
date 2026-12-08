@@ -140,11 +140,11 @@ async function commandLine(site) {
     check(`list prints one JSON line and exits ${r.code}: ${listed?.videos?.length} videos`, () =>
       assert.ok(r.code === 0 && listed?.ok && listed.videos.length === 8, `exit ${r.code}, stdout: ${r.out.slice(0, 300)} stderr: ${r.err.slice(0, 300)}`)
     );
-    r = await cli(['get', site.url, '--json', '--dir', path.join(tmp, 'clips')], { env });
+    r = await cli(['get', site.url, '--json', `--dir=${path.join(tmp, 'clips')}`], { env });
     const got = json(r);
     if (!got?.ok) {
       // Once more with every log on, to see where it stopped.
-      const again = await cli(['get', site.url, '--json', '--dir', path.join(tmp, 'clips2')], { env: { ...env, DOWNLOADER_DEBUG: '1', ELECTRON_ENABLE_LOGGING: '1' } });
+      const again = await cli(['get', site.url, '--json', `--dir=${path.join(tmp, 'clips2')}`], { env: { ...env, DOWNLOADER_DEBUG: '1', ELECTRON_ENABLE_LOGGING: '1' } });
       console.error(`  get failed after ${r.ms} ms; again with logs: exit ${again.code} after ${again.ms} ms\n  stdout: ${again.out.slice(-2000)}\n  stderr: ${again.err.slice(-8000)}`);
     }
     check(`get downloads the main video and exits ${r.code}: ${got?.file && path.basename(got.file)} (${got?.size_mb} MB)`, () => {
@@ -153,6 +153,9 @@ async function commandLine(site) {
     });
     r = await cli(['get', '--json'], { env });
     check(`get with no address exits ${r.code}`, () => assert.equal(r.code, 2));
+    // Why the docs write --dir=<folder>: a separate word after the address.
+    r = await cli(['get', site.url, '--json', '--dir', path.join(tmp, 'apart')], { env });
+    console.log(`  - get <page-url> --dir <folder> (value apart): exit ${r.code}${r.code === 0 ? '' : `, stdout ${JSON.stringify(r.out.slice(0, 80))}`}`);
   } finally {
     rm(tmp);
   }
