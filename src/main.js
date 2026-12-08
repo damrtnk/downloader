@@ -20,6 +20,9 @@ import { watchClicks, lastClick, judgePopup, isAdPopup } from './popups.js';
 import { parseCli, runCli, agentCommand } from './cli.js';
 import { agentLines } from './agents.js';
 import { Updates } from './update.js';
+import sandbox from './sandbox.cjs';
+
+const { inContainer, sandboxOff, processOutsideSandbox, CONTAINER_ENV, CONTAINER_LINE } = sandbox;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The command line (get, list, help): parsed first, so a usage error or help
@@ -49,16 +52,47 @@ app.enableSandbox();
 if (app.commandLine.getSwitchValue('ozone-platform') === 'headless') app.disableHardwareAcceleration();
 
 
-// The app never opens pages without the sandbox. The AppImage's launcher adds
-// --no-sandbox by itself where the system blocks the sandbox (Ubuntu 24.04 and
-// later, through AppArmor); the .deb installs a profile that allows it.
-if (process.argv.includes('--no-sandbox') || app.commandLine.hasSwitch('no-sandbox')) {
-  const msg =
-    "Downloader opens web pages only inside Chromium's sandbox, and this system blocks the sandbox for this copy of the app " +
-    '(Ubuntu 24.04 and later do this for AppImages). Install the .deb instead: it sets the sandbox up.';
-  if (MCP) console.error(msg);
+// The app never opens pages without the sandbox (sandbox.cjs): it refuses every
+// way to turn it off that it can see. The AppImage's launcher adds --no-sandbox
+// by itself where the system blocks the sandbox (Ubuntu 24.04 and later,
+// through AppArmor); the .deb installs a profile that allows it. The one
+// exception is DOWNLOADER_IN_CONTAINER=1, for an agent in a throwaway
+// container: it lets the sandbox be off. Chromium's sandbox must be off before
+// Chromium starts, which this code is too late for, so the source's launchers
+// (bin/) set ELECTRON_DISABLE_SANDBOX for it; a built app needs --no-sandbox.
+const CONTAINER = inContainer();
+function refuse(msg) {
+  // stderr directly: the command line silences console.error below.
+  if (MCP) process.stderr.write(`${msg}\n`);
   else dialog.showErrorBox('Downloader cannot start safely', msg);
   app.exit(1);
+}
+const refusal = (how) =>
+  how === '--no-sandbox'
+    ? "Downloader opens web pages only inside Chromium's sandbox, and this system blocks the sandbox for this copy of the app " +
+      '(Ubuntu 24.04 and later do this for AppImages). Install the .deb instead: it sets the sandbox up.'
+    : `Downloader opens web pages only inside Chromium's sandbox, and ${how} turns it off. Start it without that.`;
+const sandboxOffBy = sandboxOff(process.argv, process.env, (s) => app.commandLine.hasSwitch(s));
+const OFF_IN_CONTAINER = CONTAINER && !!sandboxOffBy;
+if (CONTAINER && !MCP)
+  refuse(`${CONTAINER_ENV}=1 is only for an agent (--mcp, get, list) in a throwaway container; the window always runs in Chromium's sandbox.`);
+else if (OFF_IN_CONTAINER) process.stderr.write(`${CONTAINER_LINE}\n`);
+else if (sandboxOffBy) refuse(refusal(sandboxOffBy));
+
+// Any other way (Linux): a blank page's process must be in the sandbox before
+// the app opens anything. About 30 ms.
+async function sandboxHolds() {
+  if (process.platform !== 'linux' || OFF_IN_CONTAINER) return true;
+  const probe = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  let gap;
+  try {
+    await probe.webContents.loadURL('about:blank');
+    gap = processOutsideSandbox(probe.webContents.getOSProcessId());
+  } finally {
+    probe.webContents.close();
+  }
+  if (gap) refuse(refusal(`something in how it was started (its page process has ${gap})`));
+  return !gap;
 }
 
 // Like a normal browser that says no: pages get only these permissions.
@@ -143,6 +177,7 @@ const background = () => BACKGROUND[nativeTheme.shouldUseDarkColors ? 'dark' : '
 const tabBackground = (wc) => (wc.getURL() ? '#ffffff' : background());
 
 app.whenReady().then(async () => {
+  if (!(await sandboxHolds())) return;
   const settings = new Settings(SETTINGS_FILE, { downloads: app.getPath('downloads'), envDir: process.env.DOWNLOADER_DIR });
   // Appearance: System, Light or Dark, for the app's own UI and for pages
   // (their prefers-color-scheme).

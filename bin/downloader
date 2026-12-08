@@ -3,4 +3,6 @@
 # --mcp runs the MCP server, get/list/help is the command line (src/cli.js).
 #   bin/downloader get https://example.com/watch/123 --json
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Only in a throwaway container (README), as in bin/downloader-mcp.
+[ "$DOWNLOADER_IN_CONTAINER" = 1 ] && export ELECTRON_DISABLE_SANDBOX=1
 exec "$DIR/node_modules/.bin/electron" "$DIR" "$@"

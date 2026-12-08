@@ -2,4 +2,7 @@
 # Starts the downloader as an MCP server on stdin/stdout.
 # Add it to Claude Code:  claude mcp add downloader -- /path/to/downloader/bin/downloader-mcp
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Only in a throwaway container (README): Chromium's sandbox must be off before
+# Chromium starts, which the app's own code is too late for.
+[ "$DOWNLOADER_IN_CONTAINER" = 1 ] && export ELECTRON_DISABLE_SANDBOX=1
 exec "$DIR/node_modules/.bin/electron" "$DIR" --mcp "$@"
