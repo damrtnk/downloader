@@ -142,6 +142,11 @@ async function commandLine(site) {
     );
     r = await cli(['get', site.url, '--json', '--dir', path.join(tmp, 'clips')], { env });
     const got = json(r);
+    if (!got?.ok) {
+      // Once more with every log on, to see where it stopped.
+      const again = await cli(['get', site.url, '--json', '--dir', path.join(tmp, 'clips2')], { env: { ...env, DOWNLOADER_DEBUG: '1', ELECTRON_ENABLE_LOGGING: '1' } });
+      console.error(`  get failed after ${r.ms} ms; again with logs: exit ${again.code} after ${again.ms} ms\n  stdout: ${again.out.slice(-2000)}\n  stderr: ${again.err.slice(-8000)}`);
+    }
     check(`get downloads the main video and exits ${r.code}: ${got?.file && path.basename(got.file)} (${got?.size_mb} MB)`, () => {
       assert.ok(r.code === 0 && got?.ok && fs.existsSync(got.file), `exit ${r.code}, stdout: ${r.out.slice(0, 300)} stderr: ${r.err.slice(0, 300)}`);
       assert.ok(probe(got.file).plays);
