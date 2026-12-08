@@ -70,6 +70,8 @@ chmod +x downloader-linux-x64.AppImage
 ./downloader-linux-x64.AppImage
 ```
 
+Or in your file manager: right-click it → Properties → Executable as Program, then double-click it.
+
 The AppImage refuses to start without Chromium's sandbox. Ubuntu 24.04 and later block that sandbox for AppImages, so there you need the .deb.
 
 ## Use it
@@ -80,7 +82,7 @@ The AppImage refuses to start without Chromium's sandbox. Ubuntu 24.04 and later
 
 Nothing shows up? Press play on the page. Some players load the video only then.
 
-- **Plain files, HLS, DASH and YouTube.** Streams are fetched part by part and joined into one MP4 by the bundled ffmpeg. Checked on 33 big sites on 2026-12-08 (YouTube, X, Instagram, TikTok and Facebook among them): 31 downloaded.
+- **Plain files, HLS, DASH and YouTube.** Streams are fetched part by part and joined into one MP4 by the bundled ffmpeg.
 - **Your quality, your file name.** The menu next to MP4 picks another quality. The pencil renames the file before you download it.
 - **Tabs and a queue.** Open more pages with Ctrl+T. Up to 3 downloads run at once and the rest wait their turn. They keep going when you close their tab.
 - **Pause, resume, retry.** A paused download goes on from where it stopped, also after a restart. A dropped connection is tried again on its own; if it still fails, press Retry.
@@ -225,16 +227,14 @@ A skill tells your agent all of this: [`skills/downloader/SKILL.md`](skills/down
 
 ## What it won't do
 
-- **No DRM.** Videos protected by Widevine, PlayReady or FairPlay, and encrypted streams, are refused.
-- **No links to piracy sites.**
-- **Nothing phones home.** No account, no analytics, no auto-update. Its only traffic is the pages you open.
-- **No cracking YouTube.** On YouTube the app does nothing clever. YouTube's own player, running in the app's browser, works out its addresses, signatures and tokens and fetches the video. The app keeps what that player receives. To get the whole video, it plays it in a hidden page, muted and sped up, through the player's normal controls. It never deciphers a signature, never makes a token, never calls YouTube's API and never sends a request of its own to YouTube's video servers.
-
-  Why: getting around YouTube's cipher is the line a German court drew in the youtube-dl case (OLG Hamburg, 2024). If YouTube asks me to drop it, it goes.
+- **No DRM, no decryption.** It never breaks or gets around any protection or encryption. DRM-protected videos and encrypted streams are refused.
+- **Only what the page already plays.** On YouTube too: YouTube's own player fetches the video, the app keeps what it receives.
+- **No piracy.** No links to piracy sites, nothing that points you to them.
+- **Nothing phones home.** No account, no analytics, no auto-update.
 
 ## How it works
 
-It is an Electron app. It watches what its built-in browser loads and spots video files and HLS and DASH streams. It fetches a stream's parts itself, with the page's cookies, and the bundled ffmpeg joins them into one MP4. YouTube is the exception: there it only keeps what YouTube's player fetches (see above), which takes about 10 seconds per minute of video, sometimes more.
+It is an Electron app. It watches what its built-in browser loads and spots video files and HLS and DASH streams. It fetches a stream's parts itself, with the page's cookies, and the bundled ffmpeg joins them into one MP4. On YouTube it keeps what YouTube's player fetches, which takes about 10 seconds per minute of video.
 
 ## Run from source
 
