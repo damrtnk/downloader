@@ -54,6 +54,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
 
@@ -62,6 +63,10 @@ export const DURATION = 6;
 // The tests drive the app from the source, or a built app when DOWNLOADER_APP
 // names one (npm run test:dist: DOWNLOADER_APP=dist/downloader-linux-x64.AppImage).
 export const BUILT_APP = process.env.DOWNLOADER_APP ? path.resolve(process.env.DOWNLOADER_APP) : null;
+
+// An AppImage writes its launcher for agents at each start (src/launcher.cjs):
+// every app a test starts writes it here, never to ~/.local/share/downloader.
+process.env.DOWNLOADER_LAUNCHER ??= path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'downloader-launcher-')), 'downloader');
 
 // Paths go to ffmpeg with forward slashes: its DASH writer finds a manifest's
 // folder by the last '/', so on Windows it would write the segments into the

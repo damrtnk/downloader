@@ -18,6 +18,9 @@ import { agentLines, quote, mcpJson } from '../src/agents.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shots = path.join(root, '.proof', '2.23');
 const COMMAND = BUILT_APP ?? path.join(root, 'bin/downloader');
+// What the Settings card shows: for an AppImage its launcher (src/launcher.cjs;
+// fixtures.mjs puts it in a temp folder for the tests), else the app's command.
+const CARD_COMMAND = BUILT_APP && process.platform === 'linux' && BUILT_APP.endsWith('.AppImage') ? process.env.DOWNLOADER_LAUNCHER : COMMAND;
 
 // Runs the command line; resolves with its exit code, stdout and stderr.
 // On Windows, Electron writes an empty line (\r\n) to stdout at every start;
@@ -192,8 +195,8 @@ export async function run() {
       await app.ui.evaluate(() => document.querySelector('#card-agent').scrollIntoView());
       const shown = () => app.ui.evaluate(() => ({ how: document.querySelector('#agent-how').textContent, line: document.querySelector('#agent-line').textContent }));
       const first = await shown();
-      check(`the card shows Claude Code's line with this app's real command: ${first.line}`, () =>
-        assert.equal(first.line, `claude mcp add --scope user downloader -- ${quote(COMMAND)} --mcp`)
+      check(`the card shows Claude Code's line with this app's real command${CARD_COMMAND === COMMAND ? '' : ' (the AppImage\'s launcher)'}: ${first.line}`, () =>
+        assert.equal(first.line, `claude mcp add --scope user downloader -- ${quote(CARD_COMMAND)} --mcp`)
       );
       const copied = await app.ui.evaluate(() => window.api.copyText(document.querySelector('#agent-line').textContent));
       await app.ui.click('#agent-copy');
@@ -211,9 +214,9 @@ export async function run() {
       await app.ui.selectOption('#agent-pick', 'cursor');
       const cursor = await shown();
       check(`picking an agent shows its line (Codex: ${codex.line}; Cursor: JSON for ~/.cursor/mcp.json)`, () => {
-        assert.equal(codex.line, `codex mcp add downloader -- ${quote(COMMAND)} --mcp`);
+        assert.equal(codex.line, `codex mcp add downloader -- ${quote(CARD_COMMAND)} --mcp`);
         assert.ok(/ChatGPT desktop app/.test(codex.how));
-        assert.equal(cursor.line, mcpJson(COMMAND));
+        assert.equal(cursor.line, mcpJson(CARD_COMMAND));
       });
       await windowShot(app, site.url, path.join(shots, 'card-cursor-dark.png'));
       await app.ui.evaluate(() => window.api.setSettings({ theme: 'system' }));

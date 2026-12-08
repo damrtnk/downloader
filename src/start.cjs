@@ -23,4 +23,7 @@ if (
   process.exit(r.status ?? 1);
 }
 
+// An AppImage keeps a stable command for agents (launcher.cjs).
+require('./launcher.cjs').atStart(require('electron').app.getVersion());
+
 require('./main.js');

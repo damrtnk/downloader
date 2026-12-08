@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { app } from 'electron';
+import launcher from './launcher.cjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -130,11 +131,13 @@ export function pickVideo(videos, id) {
   return { video: v };
 }
 
-// How an agent starts this copy of the app: the AppImage's own file, the .deb's
+// How an agent starts this copy of the app: the AppImage's launcher (it keeps
+// working when the AppImage is renamed or moved; launcher.cjs), the .deb's
 // "downloader" on PATH, the installed app, or bin/downloader in the source.
 export function agentCommand(here) {
   if (process.defaultApp) return path.resolve(here, '..', 'bin', 'downloader');
-  if (process.env.APPIMAGE) return process.env.APPIMAGE;
+  const appimage = launcher.agentCommandFor();
+  if (appimage) return appimage;
   if (process.platform === 'linux') {
     try {
       if (fs.realpathSync('/usr/bin/downloader') === fs.realpathSync(process.execPath)) return 'downloader';
