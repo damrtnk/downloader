@@ -252,6 +252,8 @@ npm test                               # tests against a local test site
 npm run dist                           # installers for this system, into dist/
 ```
 
+The app refuses to start without Chromium's sandbox. A throwaway container (a directory's check such as Glama's, or CI) can't give it one, so there, and only there, start the MCP server with `DOWNLOADER_IN_CONTAINER=1 bin/downloader-mcp`: it turns the sandbox off and says so on stderr. It works only for an agent, never for the window. Don't use it on a computer you use.
+
 ## Contact
 
 Questions, bugs or a takedown request: [d@damrtnk.com](mailto:d@damrtnk.com).
