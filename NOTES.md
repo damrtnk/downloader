@@ -549,6 +549,16 @@ Before the reload after asking for a quality, 1080p failed in 2 of 4 runs (stuck
 - The agent card shows this copy's command; from source that is the repo path (a home folder). Before the shot the script replaced it in the page with `downloader`, the line the .deb install shows. Nothing else in the pictures was edited.
 - Preview: `gh api markdown` as in 2.3, now with `github-markdown-css` (downloaded into the scratchpad, not installed) for GitHub's fonts and spacing, light and dark, at 1280 and 390 px: `.proof/readme/`.
 
+### 2026-12-08 — 2.28: a new version shows in the app; data survives an upgrade
+
+- The check: one `fetch` (Node's, in the main process) of `https://github.com/damrtnk/downloader/releases/latest` with `redirect: 'manual'`; GitHub answers 302 with `Location: .../releases/tag/v0.1.0`, which names the version, so the redirect is never followed. It is the web page, not the API (`api.github.com/.../releases/latest`, 60 unauthenticated requests an hour per address, shared behind a NAT). Node's undici hands the real 3xx back (with its `location`) under `redirect: 'manual'`. A repo with no release redirects to `/releases` (no tag): treated as no answer. 10 s timeout; any error is silent (only `[update] ...` with `DOWNLOADER_DEBUG`).
+- Trap: Node's fetch refuses the "bad ports" of the Fetch spec (1, 7, 9, ...) before connecting ("fetch failed", cause "bad port"), so a "closed port" for tests must be one not on that list: the tests use `127.0.0.1:2`.
+- Every window the tests start (`launch()` in `test/gui.test.mjs`) points `DOWNLOADER_UPDATE_URL` at that closed port, so no test asks GitHub; `test/update-real.mjs` clears it for the real check.
+- Where it shows: a strip above the panel's bottom bar, so it shows in every view (videos, Settings, History) without covering the page. The closed version is kept in `update.json` in the window's profile (not `settings.json`, which the agent shares); a newer one than both the running and the closed version shows.
+- Profile across versions: v0.1.0's `src/` is identical to today's up to this task (`git diff v0.1.0 HEAD -- src` was empty), so both pick the profile the same way (`DOWNLOADER_PROFILE`, else `~/.config/downloader`, the app name `downloader`). The login cookie carries over because both builds use the same app name, so the same "Safe Storage" key from the keyring.
+- `node test/upgrade.mjs <old-app>`: the old app's own reading of the members page is part of the pages list, so the check reads that page first in both apps (else the new one lists one more page and the comparison fails for no real reason).
+- Flaky once: a full `npm test` stopped at `page.screenshot: Timeout 30000ms exceeded` in the control test's window part while another window (the real check) ran at the same time; the control test alone passed (20), and the full run again passed. Don't run other windows during `npm test`.
+
 ## Ideas
 
 - Open the window bigger on big screens (say 80 % of the screen), and remember its size: Facebook, logged out, lays out with no player under about 1000 px of page width (2.21; its card now takes a frame from the video itself).
