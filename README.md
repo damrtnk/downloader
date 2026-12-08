@@ -24,7 +24,8 @@
 
 <p align="center">
   Free and open source. Linux, Windows and macOS.<br>
-  No account, no analytics, nothing phones home.
+  No account, no analytics. Besides the pages you open,<br>
+  one check for a new version at start, which Settings turns off.
 </p>
 
 ## Download
@@ -230,7 +231,7 @@ A skill tells your agent all of this: [`skills/downloader/SKILL.md`](skills/down
 - **No DRM, no decryption.** It never breaks or gets around any protection or encryption. DRM-protected videos and encrypted streams are refused.
 - **Only what the page already plays.** On YouTube too: YouTube's own player fetches the video, the app keeps what it receives.
 - **No piracy.** No links to piracy sites, nothing that points you to them.
-- **Nothing phones home.** No account, no analytics, no auto-update.
+- **No account, no analytics.** Besides the pages you open, one check for a new version at start, which Settings turns off. No auto-update: when a new version is out, the window says so and "Download" opens its release page.
 
 ## How it works
 

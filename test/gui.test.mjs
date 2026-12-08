@@ -138,11 +138,12 @@ export async function waitForPage(port, test, timeout = 20000) {
 // Playwright to it over CDP (Playwright's own Electron launcher hangs on this app).
 // switches: Chromium switches for the app (default: the ad hosts mapped to this machine).
 // log: keep what the app writes to stderr in app.log (a list of lines).
-export async function launch(env, switches = [HOST_RULES], { log = false } = {}) {
+// app: a built app to start instead of DOWNLOADER_APP (test/upgrade.mjs: two versions).
+export async function launch(env, switches = [HOST_RULES], { log = false, app = BUILT_APP } = {}) {
   const port = 9300 + Math.floor(Math.random() * 500);
   const debug = `--remote-debugging-port=${port}`;
   // The ad-network host names of the test pages resolve to this machine.
-  const [command, args] = BUILT_APP ? [BUILT_APP, [debug, ...switches]] : [path.join(root, 'node_modules/.bin/electron'), [root, debug, ...switches]];
+  const [command, args] = app ? [app, [debug, ...switches]] : [path.join(root, 'node_modules/.bin/electron'), [root, debug, ...switches]];
   const proc = spawn(command, args, {
     // The check for a new version goes to a closed local port, so no test asks
     // GitHub (update.test.mjs runs a stand-in release server instead).
