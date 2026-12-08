@@ -13,6 +13,12 @@ import { parseM3u8 } from './hls.js';
 // In the installed app ffmpeg sits outside the asar archive (asarUnpack), next to
 // its license file.
 export const ffmpegPath = ffmpegStatic.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
+// The bundled Linux ffmpeg is a static build with an old glibc. On Debian and
+// Ubuntu it finds the system's /usr/lib/x86_64-linux-gnu/gconv/gconv-modules.cache,
+// can't read its newer format and crashes (SIGSEGV) on the first text it
+// converts, e.g. the service name in every MPEG-TS (HLS) file. With GCONV_PATH
+// set, glibc never reads that cache. Every ffmpeg the app starts gets this env.
+export const ffmpegEnv = process.platform === 'linux' ? { ...process.env, GCONV_PATH: process.env.GCONV_PATH || '/nonexistent' } : process.env;
 
 const CONCURRENCY = 6;
 export const RETRIES = 4; // tries per part (and per dropped connection of a whole file)
@@ -132,7 +138,7 @@ export function remux(inputs, file, signal) {
   args.push('-c', 'copy', '-movflags', '+faststart', file);
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(aborted(signal));
-    const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'], env: ffmpegEnv });
     const stop = () => proc.kill();
     signal?.addEventListener('abort', stop, { once: true });
     proc.on('close', () => signal?.removeEventListener('abort', stop));

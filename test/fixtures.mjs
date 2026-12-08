@@ -63,7 +63,11 @@ export const DURATION = 6;
 // names one (npm run test:dist: DOWNLOADER_APP=dist/downloader-linux-x64.AppImage).
 export const BUILT_APP = process.env.DOWNLOADER_APP ? path.resolve(process.env.DOWNLOADER_APP) : null;
 
+// Paths go to ffmpeg with forward slashes: its DASH writer finds a manifest's
+// folder by the last '/', so on Windows it would write the segments into the
+// current folder instead.
 function ff(args) {
+  if (process.platform === 'win32') args = args.map((a) => (path.isAbsolute(a) ? a.replaceAll('\\', '/') : a));
   execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'inherit' });
 }
 

@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ffmpegPath } from './segments.js';
+import { ffmpegPath, ffmpegEnv } from './segments.js';
 import { parseM3u8 } from './hls.js';
 import { isGoogleVideo } from './youtube.js';
 
@@ -135,7 +135,7 @@ export async function frameOf(sample, opts) {
 export async function frameOfFile(file, { signal } = {}) {
   const args = ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', file, '-map', '0:v:0', '-vf', `thumbnail=30,scale=${FRAME_WIDTH}:-2`, '-frames:v', '1', '-f', 'mjpeg', '-q:v', '5', 'pipe:1'];
   const jpeg = await new Promise((resolve, reject) => {
-    const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: ffmpegEnv });
     const out = [];
     let err = '';
     const timer = setTimeout(() => proc.kill('SIGKILL'), FFMPEG_TIMEOUT);
@@ -163,7 +163,7 @@ export async function frameThumb(v, net, opts) {
 // A saved file's length in seconds (what ffmpeg says when it opens it), or null.
 export function mediaDuration(file) {
   return new Promise((resolve) => {
-    const proc = spawn(ffmpegPath, ['-hide_banner', '-nostdin', '-i', file], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const proc = spawn(ffmpegPath, ['-hide_banner', '-nostdin', '-i', file], { stdio: ['ignore', 'ignore', 'pipe'], env: ffmpegEnv });
     let err = '';
     const timer = setTimeout(() => proc.kill('SIGKILL'), FFMPEG_TIMEOUT);
     proc.stderr.on('data', (b) => (err = (err + b).slice(0, 20000)));
