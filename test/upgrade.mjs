@@ -53,14 +53,14 @@ const heading = async (url) => {
 const version = (app) => app;
 
 // What the window shows from the profile, asked through its own UI's api.
+// The members page first (the login), so both apps' page lists include it.
 const read = async () => {
+  await open(privatePage);
+  const member = await heading(privatePage);
   await open(site.url);
   const st = await win.ui.evaluate(() => window.api.state());
   const pages = await win.ui.evaluate(() => window.api.historyPages(''));
   const downloads = await win.ui.evaluate(() => window.api.historyDownloads());
-  await open(privatePage);
-  const member = await heading(privatePage);
-  await open(site.url);
   return {
     bookmarks: st.bookmarks.map((b) => b.url),
     pages: pages.entries.filter((e) => e.url).map((e) => e.url),
