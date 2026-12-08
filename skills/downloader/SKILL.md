@@ -29,7 +29,7 @@ downloader get <page-url> --video=<url> --json   # one from list, by its url
 
 Options for `get`: `--quality=720p` (one of the video's qualities from `list`), `--name="File name"`, `--dir=<folder>`, `--wait=<seconds>` (how long to wait for videos to show up, default 20). Without `--quality`, `--dir` or `--name` it uses the app's Settings: 1080p or the next lower, the Downloads folder, the page title. Always write the value after `=`: on Windows the app quits at once (exit code -1, no output) when a separate word follows the page address.
 
-The result is one JSON line on stdout. `get` gives `file` (the saved path), `quality`, `size_mb`, `duration_s`. `list` gives `videos`, main one first (`main: true`), each with `url`, `kind`, `qualities`, `can_download` and, when it can't, `reason`.
+The result is one JSON line on stdout (on Windows an empty line comes first: skip blank lines, or parse all of stdout as JSON). `get` gives `file` (the saved path), `quality`, `size_mb`, `duration_s`. `list` gives `videos`, main one first (`main: true`), each with `url`, `kind`, `qualities`, `can_download` and, when it can't, `reason`.
 
 Exit codes: 0 done, 1 download failed (`error` says why), 2 bad arguments, 3 no video to download (none found, DRM or unsupported), 4 the page did not open, 130 interrupted. A download runs until it is done: a long video takes minutes (YouTube about 10 s per minute of video), so give the command a long timeout or run it in the background. `downloader help` lists everything.
 
