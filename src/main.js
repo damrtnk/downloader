@@ -356,6 +356,7 @@ app.whenReady().then(async () => {
     const listed = core.listVideos(wc);
     return {
       url: wc.getURL(),
+      blank: isBlank(current),
       title: wc.getTitle(),
       can_go_back: history.canGoBack(),
       can_go_forward: history.canGoForward(),
@@ -455,12 +456,16 @@ app.whenReady().then(async () => {
     nav[action]();
   };
 
+  // A new tab with no page yet: the window shows its start page there instead
+  // (#start in ui/index.html, under the page views). The agent has none.
+  const isBlank = (t) => !MCP && !t.opened && !t.wc.getURL();
+
   // Only the tab in front is shown.
   function selectTab(tab) {
     if (!tab || tab.wc.isDestroyed()) return;
     current = tab;
     hideSuggestions();
-    for (const t of tabs) t.view.setVisible(t === tab);
+    for (const t of tabs) t.view.setVisible(t === tab && !isBlank(t));
     core.setActive(tab.wc);
     if (tab.wc.getURL()) tab.wc.focus();
     push();
@@ -486,6 +491,12 @@ app.whenReady().then(async () => {
     const tab = { id: nextTab++, view, wc, lastInput: 0, usedClick: 0, blocked: null, popups: Promise.resolve() };
     view.setBackgroundColor(tabBackground(wc));
     wc.on('did-start-navigation', (e) => e.isMainFrame && view.setBackgroundColor('#ffffff')); // a page is coming
+    wc.on('did-start-navigation', (e) => {
+      if (!e.isMainFrame || tab.opened) return;
+      tab.opened = true;
+      view.setVisible(tab === current);
+      push();
+    });
     view.setVisible(false);
     win.contentView.addChildView(view);
     view.setBounds(bounds());

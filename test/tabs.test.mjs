@@ -98,9 +98,20 @@ export async function run() {
     let s = await strip();
     check(`the window starts with one tab (${JSON.stringify(s.tabs.map((t) => t.title))})`, () => assert.ok(s.tabs.length === 1 && s.tabs[0].active, JSON.stringify(s)));
 
+    // A tab with no page yet shows the start page; its button leads to the agent card.
+    const start = () => ui.evaluate(() => ({ shown: !document.querySelector('#start').hidden, text: document.querySelector('#start h1').textContent }));
+    await until(() => !document.querySelector('#start').hidden);
+    await ui.click('#start-agent');
+    await until(() => !document.querySelector('#settings').hidden);
+    const card = await ui.evaluate(() => document.querySelector('#card-agent').getBoundingClientRect().top < innerHeight - 100);
+    await ui.click('#settings-back');
+    check('an empty tab shows the start page; "Use it from your AI agent" opens the agent card in Settings', () => assert.ok(card));
+
     // Tab one: a page with a video file.
     await open(url('one.html'));
     await panelShows('File');
+    const covered = await start();
+    check('the start page is gone once a page opens', () => assert.ok(!covered.shown, JSON.stringify(covered)));
     await until((t) => document.querySelector('.tab.active .title')?.textContent === t, ONE);
     s = await strip();
     check(`tab one shows its page and its own video: "${s.items.join('", "')}"`, () => assert.ok(s.items.length === 1 && s.tabs[0].title === ONE, JSON.stringify(s)));
@@ -114,6 +125,8 @@ export async function run() {
     check(`Ctrl+T opens a second tab in front: empty address bar with the focus, panel "${blank}"`, () =>
       assert.ok(s.tabs[1].active && !s.tabs[0].active && s.url === '' && s.focus === 'url' && s.items.length === 0, JSON.stringify(s))
     );
+    const fresh = await start();
+    check(`the new tab shows the start page ("${fresh.text}")`, () => assert.ok(fresh.shown));
     await ui.screenshot({ path: path.join(shots, 'new-tab.png') });
 
     // Tab two: another page, with an HLS stream.

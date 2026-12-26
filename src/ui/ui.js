@@ -87,6 +87,7 @@ let shownMarks = null;
 function renderBar(s) {
   $('#back').disabled = !s.can_go_back;
   $('#forward').disabled = !s.can_go_forward;
+  $('#start').hidden = !s.blank;
   $('#reload').disabled = !s.can_reload;
   // The shield: the ad blocker on (green, ticked) or off (red, struck through) for the site that is open.
   const ab = s.ad_blocking;
@@ -295,6 +296,10 @@ function showView(name) {
   if (name === 'hist') loadHistory(true);
 }
 $('#open-settings').addEventListener('click', () => showView(view === 'settings' ? 'videos' : 'settings'));
+$('#start-agent').addEventListener('click', () => {
+  showView('settings');
+  $('#card-agent').scrollIntoView();
+});
 $('#settings-back').addEventListener('click', () => showView('videos'));
 $('#open-history').addEventListener('click', () => showView(view === 'hist' ? 'videos' : 'hist'));
 $('#hist-back').addEventListener('click', () => showView('videos'));

@@ -56,7 +56,7 @@ mac:
   target:
     - target: dmg
       arch: [arm64]
-  icon: build/icon.png
+  icon: build/icon-mac.png
   category: public.app-category.video
   # Ad hoc signature: without one macOS calls an unsigned arm64 app "damaged".
   identity: "-"
