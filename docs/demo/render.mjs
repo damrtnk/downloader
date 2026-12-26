@@ -1,7 +1,6 @@
-// Renders docs/demo/video.html over the recording, frame by frame (needs ffmpeg and magick), into .proof/demo/:
-//   node docs/demo/render.mjs downloader-x 1920 1080            the X video      (add "test" for a contact sheet)
-//   node docs/demo/render.mjs downloader-vertical 1080 1920     Instagram, TikTok
-//   node docs/demo/render.mjs demo-light 1200 715 readmelight   the README's demo (demo-dark ... readmedark)
+// Renders the README's moving demo from the recording (record.mjs; needs ffmpeg and magick) into .proof/demo/, then copy it to docs/:
+//   node docs/demo/render.mjs demo-light 1200 715 readmelight; node docs/demo/render.mjs demo-dark 1200 715 readmedark
+// The guide video for X, TikTok and Instagram is guide.mjs.
 import {createRequire} from 'module';import fs from 'fs';import http from 'http';import {spawnSync} from 'child_process'
 const {chromium}=createRequire(import.meta.url)('playwright')
 const here=new URL('.',import.meta.url).pathname,out=new URL('../../.proof/demo/',import.meta.url).pathname;process.chdir(out)

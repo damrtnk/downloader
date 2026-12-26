@@ -1,6 +1,6 @@
 <meta charset=utf-8><style>
 @font-face{font-family:I;src:url(inter.woff2);font-weight:400 700}
-*{box-sizing:border-box;margin:0}body{background:#4B2A85;color:#fff;font-family:I;overflow:hidden;width:100vw;height:100vh;position:relative}
+*{box-sizing:border-box;margin:0}body{background:#111;color:#fff;font-family:I;overflow:hidden;width:100vw;height:100vh;position:relative}
 .card{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center}
 h1{font-weight:700;letter-spacing:-.035em;line-height:1.05}
 #cap{position:absolute;font-weight:700;letter-spacing:-.03em;line-height:1.08}
@@ -11,7 +11,7 @@ h1{font-weight:700;letter-spacing:-.035em;line-height:1.05}
 #vb{left:82px;top:178px;width:791px;height:448px;overflow:hidden}#vf{position:absolute;left:-82px;top:-94px;width:920px;height:679px}
 #cur{width:26px;height:26px;left:0;top:0}
 #term{position:absolute;inset:0;background:#111;color:#eee;font-family:'Adwaita Mono','Noto Sans Mono',monospace;line-height:1.5}
-#term div{margin-bottom:.9em;overflow-wrap:anywhere}#term .g{color:#4ade80}#term .m{color:#a1a1aa}#term .p{color:#b99cf0}
+#term div{margin-bottom:.9em;overflow-wrap:anywhere}#term .g{color:#4ade80}#term .m{color:#a1a1aa}#term .p{color:#FFD21F}
 </style><body>
 <div id=cap></div><div id=stage><div id=win><img id=ui><img id=pg src=rec/page.png><div id=vb><img id=vf></div>
 <svg id=cur viewBox="0 0 24 24"><path d="M4 2l15 12.5-7 .8 4 7-3 1.6-3.8-7.1L4 21.500z" fill="#000" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg></div>
@@ -19,7 +19,7 @@ h1{font-weight:700;letter-spacing:-.035em;line-height:1.05}
 <div class=card id=hook></div><div class=card id=end></div>
 <script>
 const RM=new URLSearchParams(location.search).get('readme'),B=RM==='dark'?'rec2':'rec',V=innerHeight>innerWidth, $=i=>document.getElementById(i)
-const G='<svg viewBox="17 15 66 71" fill="#fff"><path d="M26 25L74 25L50 56z" stroke="#fff" stroke-width="11" stroke-linejoin="round"/><rect x="20.5" y="70" width="59" height="11.5" rx="5.75"/></svg>'
+const G='<svg viewBox="17 15 66 71" fill="#FFD21F"><path d="M26 25L74 25L50 56z" stroke="#FFD21F" stroke-width="11" stroke-linejoin="round"/><rect x="20.5" y="70" width="59" height="11.5" rx="5.75"/></svg>'
 const st=RM?{x:0,y:0,w:innerWidth,h:innerHeight}:V?{x:50,y:560,w:980,h:980}:{x:213,y:190,w:1494,h:890}
 Object.assign($('stage').style,{left:st.x+'px',top:st.y+'px',width:st.w+'px',height:st.h+'px',borderRadius:RM?'0':V?'28px':'20px 20px 0 0'})
 Object.assign($('cap').style,V?{left:'60px',right:'60px',top:'290px',fontSize:'88px'}:{left:'213px',top:'62px',fontSize:'68px'})

@@ -1,0 +1,65 @@
+<meta charset=utf-8><style>
+@font-face{font-family:I;src:url(inter.woff2);font-weight:400 700}
+*{box-sizing:border-box;margin:0}body{background:#111;color:#fff;font-family:I;overflow:hidden;width:100vw;height:100vh;position:relative}
+body>div{position:absolute;overflow:hidden}img{position:absolute;max-width:none}
+#cap{display:flex;flex-wrap:wrap;gap:0 .26em;align-content:center;justify-content:center;font-weight:700;letter-spacing:-.035em;line-height:1.12;text-align:center;overflow:visible}
+#cap b.on{color:#FFD21F}
+#card{background:#fafafa;border-radius:30px}
+#term{background:#1d1d20;font-family:'Adwaita Mono','Noto Sans Mono',monospace;line-height:1.45;padding:44px 48px;font-size:36px;overflow-wrap:anywhere}#term div{margin-bottom:.7em}
+#brand{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;text-align:center}
+#credit,#fast{color:#a1a1aa;font-size:26px;text-align:center}
+.cur{position:absolute;filter:drop-shadow(0 4px 8px #0006);transform-origin:0 0}
+</style><body>
+<div id=strip><img></div><div id=film><img></div>
+<div id=win><div id=wi style="position:absolute;transform-origin:0 0;width:1280px;height:763px"><img id=wu width=1280><img id=wp width=920 style="top:84px"><div id=wf style="position:absolute;left:82px;top:236px;width:791px;height:331px;overflow:hidden"><img width=791></div><svg class=cur id=wc width=26 viewBox="0 0 24 24"><path d="M4 2l15 12.500-7 .8 4 7-3 1.600-3.800-7.100L4 21.500z" fill="#000" stroke="#fff" stroke-width="1.500"/></svg></div></div>
+<div id=card><img></div><div id=pop style="overflow:visible"><svg class=cur id=cc width=80 viewBox="0 0 24 24"><path d="M4 2l15 12.500-7 .8 4 7-3 1.600-3.800-7.100L4 21.500z" fill="#000" stroke="#fff" stroke-width="1.500"/></svg></div>
+<div id=term></div><div id=brand></div><div id=cap></div><div id=fast>sped up</div><div id=credit>Film: Spring by Blender Studio, CC BY 4.0. AI voice.</div>
+<script>
+// The guide video's picture at time t (seconds): the voice's lines set the cuts (rec/voice.json).
+const $=i=>document.getElementById(i),W=innerWidth,H=innerHeight,T=H>1500
+const L=T?{top:150,film:540,cap:[790,200],low:1015,k:2.6}:{top:0,film:470,cap:[562,190],low:775,k:2.55}
+const box=(e,x,y,w,h)=>Object.assign($(e).style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'})
+const cw=349,ch=196,cx=(W-cw*L.k)/2
+box('strip',0,L.top,W,77);box('film',0,L.top+77,W,L.film);box('win',0,L.top,W,L.film+77);box('term',0,L.top,W,L.film+77)
+box('card',cx,L.low,cw*L.k,ch*L.k);box('pop',cx,L.low,cw*L.k,ch*L.k);box('cap',50,L.cap[0],W-100,L.cap[1]);box('brand',0,L.low+30,W,440)
+box('fast',0,L.low+ch*L.k+10,W,34);box('credit',0,L.low+ch*L.k+(T?10:14),W,34)
+$('cap').style.fontSize='84px'
+const ease=x=>{x=Math.min(1,Math.max(0,x));return 1-(1-x)**3},mix=(a,b,x)=>a+(b-a)*x
+const map=(k,t)=>{for(let i=1;i<k.length;i++)if(t<=k[i][0]){const [a,b]=k[i-1],[c,d]=k[i];return b+(d-b)*Math.max(0,t-a)/(c-a)}return k.at(-1)[1]}
+let R,V,G
+const at=(l,t)=>{let r=l[0][1];for(const [a,f] of l){if(a>t)break;r=f}return 'rec/'+r}
+const set=async(e,s)=>{if(e.dataset.s!==s){e.dataset.s=s;e.src=s;await e.decode()}}
+const clip=(n,t,max)=>`rec/film/${n}/${String(Math.min(max,1+Math.max(0,Math.floor(t*30)))).padStart(3,'0')}.jpg`
+const N={fire:120,dawn:90,girl:120,dog:180,smile:39}
+const logo=s=>`<svg width=${s} viewBox="0 0 100 100"><rect width="100" height="100" rx="22.5" fill="#FFD21F"/><path d="M26 25L74 25L50 56z" fill="#111" stroke="#111" stroke-width="11" stroke-linejoin="round"/><rect x="20.5" y="70" width="59" height="11.5" rx="5.75" fill="#111"/></svg>`
+function groups(){const g=[];for(const [a,b,s] of V){const w=s.split(' '),len=w.reduce((n,x)=>n+x.length+2,0);let t=a,cur=null
+ for(const x of w){const d=(b-a)*(x.length+2)/len;if(!cur||cur.w.length>=4||/[.,]$/.test(cur.w.at(-1)[0])||cur.w.map(y=>y[0]).join(' ').length+x.length>24){cur={a:t,w:[]};g.push(cur)}cur.w.push([x,t]);t+=d}}return g}
+window.boot=async()=>{R=await(await fetch('rec/rec.json')).json();V=await(await fetch('rec/voice.json')).json();G=groups();return window.TOTAL=V.at(-1)[1]+.35}
+window.render=async t=>{
+ const e=R.ev,s=V.map(v=>v[0]),n=s.findLastIndex(x=>t>=x-.05),u=t-s[n],loop=t>=V.at(-1)[1]+.02
+ const show=(...a)=>{for(const i of['strip','film','win','card','pop','term','brand','fast','credit'])$(i).style.display=a.includes(i)?'':'none'}
+ $('brand').style.display='flex'
+ const film=async(c,o=0,p=.5)=>{await set($('strip').firstChild,at(R.ui,e.click));Object.assign($('strip').firstChild.style,{width:1280*1.93+'px',left:-96*1.93+'px',top:-40*1.93+'px'})
+  const i=$('film').firstChild;await set(i,clip(c,u+o,N[c]));const w=L.film*1146/480*(1.1-.1*ease(u*1.5));Object.assign(i.style,{width:w+'px',left:-(w-W)*p+'px',top:-(w*480/1146-L.film)/2+'px'})}
+ const card=async(rt,cu)=>{const i=$('card').firstChild;await set(i,at(R.ui,rt));Object.assign(i.style,{width:1280*L.k+'px',left:-926*L.k+'px',top:-120*L.k+'px'})
+  if(cu)$('cc').style.transform=`translate(${cu[0]}px,${cu[1]}px) scale(${cu[2]})`;$('cc').style.display=cu?'':'none'}
+ const bx=(e.btn.x-926+e.btn.width*.62)*L.k,by=(e.btn.y-120+e.btn.height*.5)*L.k
+ const press=(c,d)=>[mix(bx+170,bx,ease((u-c+.45)/.4)),mix(by+260,by,ease((u-c+.45)/.4)),Math.abs(u-c)<.07?.8:1]
+ const slide=(i,x)=>$(i).style.transform=`translateY(${mix(500,0,ease(x*3.2))}px)`
+ for(const i of['card','pop','brand'])$(i).style.transform=''
+ const brand=(sub)=>$('brand').innerHTML=logo(170)+`<div style="font-weight:700;font-size:104px;letter-spacing:-.045em;margin-top:18px">Downloader</div><div style="font-size:${sub.length>24?46:44}px;font-weight:600;color:#FFD21F;letter-spacing:-.02em;margin-top:8px">${sub}</div>`
+ if(loop){show('strip','film','card');const q=u;await set($('film').firstChild,clip('fire',0,1));await film('fire',-q,.8);await card(e.click-.4)}
+ else if(n<=0){show('strip','film','card','pop',...(t>.65&&t<1.9?['fast']:[]));await film('fire',0,.8);await card(map([[0,e.click-.4],[.55,e.click],[.65,e.click+.6],[1.9,e.saved+.3],[3,e.saved+1.5]],t),press(.55))}
+ else if(n<=2){show('win','brand');brand('Free and open source');if(n==1)slide('brand',u)
+  const w=$('wi').style;if(n==1){await set($('wu'),at(R.ui,e.click-.3));await set($('wp'),'rec/page.png');await set($('wf').firstChild,clip('dawn',u,N.dawn));const z=W/1280*(1+.05*u);w.transform=`scale(${z}) translate(${-(1280-W/z)}px,0)`}
+  else{await set($('wu'),at(R.ui,map([[0,e.focus+.2],[.38,e.paste-.05],[.42,e.paste+.5],[1,e.enter-.05]],u)));w.transform=`scale(1.4) translate(-84px,0)`}
+  for(const i of['wp','wf','wc'])$(i).style.display=(i==='wc')===(n==2)?'':'none';$('wc').style.transform='translate(330px,62px)'}
+ else if(n<=4){show('strip','film','card','pop',...(n==4&&u>.35&&u<.8?['fast']:[]));if(n==3){await film('girl',0,.5);slide('card',u-.1);slide('pop',u-.1);await card(e.click-.4)}
+  else{await film('dog',0,.55);await card(map([[0,e.click-.3],[.25,e.click],[.35,e.click+.6],[.8,e.saved+.3],[2,e.saved+1.5]],u),press(.25))}}
+ else if(n==5){show('term','card');const q='Download the video on https://video.blender.org/w/3d95fb3d-c866-42c8-9db1-fe82f48ccb95',c=Math.floor(Math.max(0,u-.15)*55)
+  $('term').innerHTML=`<div><b style="color:#FFD21F">&gt;</b> ${q.slice(0,c)}${c<q.length?'▌':''}</div>`+(u>1.9?`<div><b style="color:${u>2.6?'#4ade80':'#777'}">●</b> downloader: download_video</div>`:'')+(u>2.6?`<div style="color:#a1a1aa">state: <span style="color:#4ade80">done</span>, 51.7 MB<br><span style="color:#fff">~/Downloads/Spring - Blender Open Movie - Blender Video.mp4</span></div>`:'')
+  $('card').style.display=u>2.6?'':'none';if(u>2.6){const i=$('card').firstChild;await set(i,clip('smile',u-2.6,N.smile));const w=cw*L.k*1.36;Object.assign(i.style,{width:w+'px',left:-w*.22+'px',top:'0px'});slide('card',u-2.6)}}
+ else{show('strip','film','brand','credit');if(n==6)await film('dog',2.1,.6);else{await film('dog',2.1+s[7]-s[6],.6)}brand('github.com/damrtnk/downloader');if(n==6)slide('brand',u)}
+ const g=loop?null:G.findLast(x=>t>=x.a-.03);$('cap').innerHTML=g?g.w.map(([x,a],i)=>`<b class="${t>=a-.03&&!(g.w[i+1]&&t>=g.w[i+1][1]-.03)?'on':''}">${x}</b>`).join(''):''
+}
+</script>
