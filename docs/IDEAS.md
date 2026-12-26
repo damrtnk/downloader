@@ -7,3 +7,4 @@ Later features and checks, not planned yet.
 - `npm run test:dist` doesn't rebuild: it tests whatever is in `dist/`. It could warn when `dist/` is older than `src/` (2026-12-08: a stale AppImage made the new sandbox test fail).
 - `npm test` flake (2026-12-08, end of milestone 2; also once in 2.28): "page.screenshot: Timeout 30000ms exceeded" after the cards test's trash-button check (and once in the control test); the full rerun passed (`.proof/m2-end/test.log`, `test-2.log`).
 - The `test:dist` window-download flake (`#list .dl.ok`) again on 2026-12-09, 1 of 2 runs (`.proof/launcher/test-dist-run1-flake.log`).
+- PeerTube (video.blender.org, 2026-12-26): the app offers only the file the player plays, 480p there, with no quality menu, though the site has better ones. The page's own API lists them.

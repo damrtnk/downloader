@@ -1,0 +1,65 @@
+<meta charset=utf-8><style>
+@font-face{font-family:I;src:url(inter.woff2);font-weight:400 700}
+*{box-sizing:border-box;margin:0}body{background:#4B2A85;color:#fff;font-family:I;overflow:hidden;width:100vw;height:100vh;position:relative}
+.card{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center}
+h1{font-weight:700;letter-spacing:-.035em;line-height:1.05}
+#cap{position:absolute;font-weight:700;letter-spacing:-.03em;line-height:1.08}
+#cap small{display:block;font-weight:500;letter-spacing:-.01em;opacity:.8}
+#stage{position:absolute;overflow:hidden;background:#fff;border-radius:20px;box-shadow:0 24px 70px rgba(0,0,0,.35)}
+#win{position:absolute;left:0;top:0;width:1280px;height:763px;transform-origin:0 0}
+#win>*{position:absolute}#ui{left:0;top:0;width:1280px;height:763px}#pg{left:0;top:84px;width:920px;height:679px}
+#vb{left:82px;top:178px;width:791px;height:448px;overflow:hidden}#vf{position:absolute;left:-82px;top:-94px;width:920px;height:679px}
+#cur{width:26px;height:26px;left:0;top:0}
+#term{position:absolute;inset:0;background:#111;color:#eee;font-family:'Adwaita Mono','Noto Sans Mono',monospace;line-height:1.5}
+#term div{margin-bottom:.9em;overflow-wrap:anywhere}#term .g{color:#4ade80}#term .m{color:#a1a1aa}#term .p{color:#b99cf0}
+</style><body>
+<div id=cap></div><div id=stage><div id=win><img id=ui><img id=pg src=rec/page.png><div id=vb><img id=vf></div>
+<svg id=cur viewBox="0 0 24 24"><path d="M4 2l15 12.5-7 .8 4 7-3 1.6-3.8-7.1L4 21.500z" fill="#000" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg></div>
+<div id=term></div></div>
+<div class=card id=hook></div><div class=card id=end></div>
+<script>
+const RM=new URLSearchParams(location.search).get('readme'),B=RM==='dark'?'rec2':'rec',V=innerHeight>innerWidth, $=i=>document.getElementById(i)
+const G='<svg viewBox="17 15 66 71" fill="#fff"><path d="M26 25L74 25L50 56z" stroke="#fff" stroke-width="11" stroke-linejoin="round"/><rect x="20.5" y="70" width="59" height="11.5" rx="5.75"/></svg>'
+const st=RM?{x:0,y:0,w:innerWidth,h:innerHeight}:V?{x:50,y:560,w:980,h:980}:{x:213,y:190,w:1494,h:890}
+Object.assign($('stage').style,{left:st.x+'px',top:st.y+'px',width:st.w+'px',height:st.h+'px',borderRadius:RM?'0':V?'28px':'20px 20px 0 0'})
+Object.assign($('cap').style,V?{left:'60px',right:'60px',top:'290px',fontSize:'88px'}:{left:'213px',top:'62px',fontSize:'68px'})
+if(RM){$('cap').style.visibility='hidden';$('pg').src=B+'/page.png'}
+const pad=V?'0 70px 180px':'0 213px'
+$('hook').style.padding=$('end').style.padding=pad
+$('hook').innerHTML=`<h1 style="font-size:${V?148:132}px">How to save a video from a web page</h1>`
+$('end').innerHTML=`<div style="width:${V?190:150}px;margin-bottom:${V?60:44}px">${G}</div><h1 style="font-size:${V?150:128}px">Downloader</h1><p style="font-size:${V?50:42}px;line-height:1.4;margin-top:28px;letter-spacing:-.015em">Free and open source.<br>Linux, Windows and macOS.</p><p style="font-size:${V?48:42}px;font-weight:700;margin-top:${V?70:44}px;letter-spacing:-.02em">github.com/damrtnk/downloader</p><p style="position:absolute;${V?'top:1330px':'bottom:56px'};font-size:${V?30:24}px;opacity:.8">Film: Spring by Blender Studio, CC BY</p>`
+$('term').style.fontSize=(V?36:32)+'px';$('term').style.padding=(V?'56px 48px':'64px')
+const ease=x=>{x=Math.min(1,Math.max(0,x));return x*x*(3-2*x)}, mix=(a,b,x)=>a+(b-a)*x
+let R
+const at=(l,t)=>{let r=l[0][1];for(const [a,f] of l){if(a>t)break;r=f}return B+'/'+r}
+const C={click:10.2,saved:13.4}
+const map=(k,t)=>{for(let i=1;i<k.length;i++)if(t<=k[i][0]){const [a,b]=k[i-1],[c,d]=k[i];return b+(d-b)*(t-a)/(c-a)}return k.at(-1)[1]}
+// view: [x,y,scale] of the window's part in the stage
+const full=st.w/1280, cams=V?{a:[0,0,1.36],b:[0,0,1.285],c:[1280-980/2.66,80,2.66]}:{a:[0,0,1.6],b:[0,0,full],c:[1280-1494/2.1,36,2.1]}
+if(RM){cams.a=[0,0,full];cams.c=[1280-innerWidth/1.75,30,1.75]}
+const cam=(p,q,x)=>p.map((v,i)=>i==2?Math.exp(mix(Math.log(p[2]),Math.log(q[2]),x)):mix(v,q[i],x))
+const set=async(e,s)=>{if(e.dataset.s!==s){e.dataset.s=s;e.src=s;await e.decode().catch(()=>{})}}
+window.TOTAL=24.5
+window.render=async t=>{
+ R??=await (await fetch(B+'/rec.json')).json(); const e=R.ev
+ const hook=t<2.2, end=t>=20.3
+ $('hook').style.display=hook?'':'none';$('end').style.display=end?'':'none'
+ for(const i of['cap','stage'])$(i).style.display=hook||end?'none':''
+ if(hook||end)return
+ const cap=t<5.8?'1. Paste the link':t<9.2?'2. The video shows up':t<14.8?'3. Press Download'+(t>C.click&&t<C.saved?'<small style="font-size:.42em;margin-top:.3em">Sped up</small>':''):'Or ask your AI agent'
+ if($('cap').innerHTML!==cap)$('cap').innerHTML=cap
+ const term=t>=14.8; $('term').style.display=term?'':'none';$('win').style.display=term?'none':''
+ if(term){const u=t-14.8,q='Download the video on https://video.blender.org/w/3d95fb3d-c866-42c8-9db1-fe82f48ccb95'
+  const n=Math.floor(Math.max(0,u-.2)*60)
+  $('term').innerHTML=`<div><span class=p>&gt;</span> ${q.slice(0,n)}${n<q.length?'▌':''}</div>`+(u>2.1?`<div><span class=${u>3?'g':'m'}>●</span> downloader: download_video</div>`:'')+(u>3?`<div class=m>state: <span class=g>done</span><br>size: 51.7 MB<br>file: <span style="color:#eee">~/Downloads/Spring - Blender Open Movie - Blender Video.mp4</span></div>`:'');return}
+ const rt=map([[2.2,e.focus-.4],[3.1,e.focus+.1],[3.8,e.paste-.05],[3.85,e.paste+.4],[5.3,e.enter],[5.8,e.playing-.1],[7,e.found+1.5],[9.2,e.click-.4],[C.click,e.click],[C.click+.25,e.click+.6],[C.saved,e.saved+.3],[14.8,e.saved+2.3]],t)
+ await set($('ui'),at(R.ui,rt))
+ const show=t>5.8;$('pg').style.display=$('vb').style.display=show?'':'none'
+ if(show)await set($('vf'),at(R.pg,e.found+2.2+(t-5.8)))
+ const c=t<5.3?cams.a:t<6.8?cam(cams.a,cams.b,ease((t-5.3)/.7)):cam(cams.b,cams.c,ease((t-6.8)/1.1))
+ $('win').style.transform=`scale(${c[2]}) translate(${-c[0]}px,${-c[1]}px)`
+ const u=[230,64],b=[e.btn.x+e.btn.width*.62,e.btn.y+e.btn.height*.55],s0=[430,330],s1=[1010,420]
+ let k=t<3.1?ease((t-2.3)/.7):1,p=t<8.2?(show?s1:[mix(s0[0],u[0],k),mix(s0[1],u[1],k)]):(k=ease((t-8.6)/1.2),[mix(s1[0],b[0],k),mix(s1[1],b[1],k)])
+ $('cur').style.transform=`translate(${p[0]}px,${p[1]}px) scale(${Math.abs(t-C.click)<.1||Math.abs(t-3.1)<.1?.82:1})`
+}
+</script>
