@@ -87,7 +87,8 @@ async function watch(label, arrived) {
       continue;
     }
     if (last.t == null) continue;
-    if (base == null) base = last.t;
+    // The player can still show the last page's time for a moment (a live stream's is hours): start again from a lower one.
+    if (base == null || last.t < base) base = last.t;
     else if (last.t - base >= 3) return { label, plays: true, ad, url: last.url, t: last.t, secs: Math.round((Date.now() - start) / 1000) };
   }
   return { label, plays: false, ad, url: last?.url, t: last?.t, paused: last?.paused, secs: Math.round((Date.now() - start) / 1000) };
