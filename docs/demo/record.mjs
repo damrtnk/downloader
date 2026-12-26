@@ -23,7 +23,7 @@ try{
  let on=true; const ui=[]; const loop=(async()=>{while(on){const t=(Date.now()-t0)/1000;const b=await cdp.send('Page.captureScreenshot',{format:'png'}).then(r=>Buffer.from(r.data,'base64')).catch(()=>null);if(b){const f='ui/'+String(ui.length).padStart(4,'0')+'.png';fs.writeFileSync(O+'/'+f,b);ui.push([t,f])}await sleep(30)}})()
  console.log(await p.evaluate(()=>[innerWidth,innerHeight,devicePixelRatio]))
  const box=async q=>{const b=await p.locator(q).first().boundingBox();return b}
- await sleep(1500); ev.url=await box('#url'); await p.click('#url'); mark('focus'); await sleep(700); await p.fill('#url',U); mark('paste'); await sleep(900)
+ ev.logo=await box('#start svg'); await sleep(1500); ev.url=await box('#url'); await p.click('#url'); mark('focus'); await sleep(700); await p.fill('#url',U); mark('paste'); await sleep(900)
  mark('enter'); s=await go(); const pg=[]
  s.on(m=>{if(m.method==='Page.screencastFrame'){const f='page/'+String(pg.length).padStart(4,'0')+'.jpg';fs.writeFileSync(O+'/'+f,Buffer.from(m.params.data,'base64'));pg.push([(Date.now()-t0)/1000,f]);s.send('Page.screencastFrameAck',{sessionId:m.params.sessionId}).catch(()=>{})}})
  await s.send('Page.enable'); await s.send('Page.startScreencast',{format:'jpeg',quality:90,everyNthFrame:1})
@@ -33,7 +33,7 @@ try{
  ev.video=await s.evaluate("(()=>{const r=document.querySelector('video').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()")
  ev.btn=await box('#list .item button.download'); await p.click('#list .item button.download'); mark('click')
  await p.waitForSelector('#list .dl.ok',{timeout:60000}); mark('saved'); await sleep(2500); on=false; await loop
- ev.card=await box('#list .item'); ev.dl=await p.locator('#list .dl').first().innerText()
+ ev.card=await box('#list .item'); ev.thumb=await box('#list .item .thumb'); ev.dl=await p.locator('#list .dl').first().innerText()
  fs.writeFileSync(O+'/rec.json',JSON.stringify({ev,ui,pg})); console.log(ev,ui.length,pg.length)
 }catch(e){console.log(e)}finally{await app.browser.close().catch(()=>{});app.proc.kill()}
 process.exit()

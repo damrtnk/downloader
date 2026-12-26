@@ -27,9 +27,9 @@
       --ink: #111111;
       --ink-text: #ffffff;
       --ink-off: #bbbbbb;
-      --accent: #ffd21f;
-      --accent-hover: #f5c400;
-      --accent-bar: #111111;
+      --accent: #a9d6c0;
+      --accent-hover: #93c8ae;
+      --accent-bar: #7a1f12;
       --soft: #ececec;
       --soft-hover: #e0e0e0;
       --seg-on: #ffffff;
@@ -64,9 +64,9 @@
         --ink: #ececee;
         --ink-text: #111113;
         --ink-off: #4a4a52;
-        --accent: #ffd21f;
-        --accent-hover: #ffdd55;
-        --accent-bar: #ffd21f;
+        --accent: #a9d6c0;
+        --accent-hover: #bfe3d1;
+        --accent-bar: #a9d6c0;
         --soft: #303036;
         --soft-hover: #3a3a41;
         --seg-on: #4a4a53;
@@ -126,7 +126,7 @@
     .fmt select:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
     .fmt .q { padding: 0 9px 0 7px; font-size: 13px; }
     .fmt.only { padding-right: 7px; }
-    button.download { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; background: var(--accent); color: #111; }
+    button.download { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; background: var(--accent); color: #7a1f12; }
     button.download:hover:not(:disabled) { background: var(--accent-hover); }
     button.download:disabled { background: var(--ink-off); color: var(--ink-text); }
     button.download svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
@@ -343,7 +343,7 @@
   </form>
   <nav id="marks" aria-label="Saved pages"></nav>
   <main id="start" hidden>
-    <svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="22.5" fill="#FFD21F"/><path d="M26 25L74 25L50 56z" fill="#111" stroke="#111" stroke-width="11" stroke-linejoin="round"/><rect x="20.5" y="70" width="59" height="11.5" rx="5.75" fill="#111"/></svg>
+    <svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="22.5" fill="#A9D6C0"/><path d="M26 25L74 25L50 56z" fill="#7A1F12" stroke="#7A1F12" stroke-width="11" stroke-linejoin="round"/><rect x="20.5" y="70" width="59" height="11.5" rx="5.75" fill="#7A1F12"/></svg>
     <h1>Paste a link to a page with a video</h1>
     <p>The video shows up on the right. Press Download.</p>
     <button type="button" class="soft" id="start-agent">Use it from your AI agent</button>

@@ -1,65 +1,93 @@
 <meta charset=utf-8><style>
 @font-face{font-family:I;src:url(inter.woff2);font-weight:400 700}
-*{box-sizing:border-box;margin:0}body{background:#111;color:#fff;font-family:I;overflow:hidden;width:100vw;height:100vh;position:relative}
-body>div{position:absolute;overflow:hidden}img{position:absolute;max-width:none}
-#cap{display:flex;flex-wrap:wrap;gap:0 .26em;align-content:center;justify-content:center;font-weight:700;letter-spacing:-.035em;line-height:1.12;text-align:center;overflow:visible}
-#cap b.on{color:#FFD21F}
-#card{background:#fafafa;border-radius:30px}
-#term{background:#1d1d20;font-family:'Adwaita Mono','Noto Sans Mono',monospace;line-height:1.45;padding:44px 48px;font-size:36px;overflow-wrap:anywhere}#term div{margin-bottom:.7em}
-#brand{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;text-align:center}
-#credit,#fast{color:#a1a1aa;font-size:26px;text-align:center}
-.cur{position:absolute;filter:drop-shadow(0 4px 8px #0006);transform-origin:0 0}
+*{box-sizing:border-box;margin:0}body{background:#A9D6C0;color:#7A1F12;font-family:I;overflow:hidden;width:100vw;height:100vh;position:relative}
+body>*{position:absolute}
+#win{left:0;top:0;width:1280px;height:763px;transform-origin:0 0;border-radius:14px;overflow:hidden;box-shadow:0 30px 80px rgba(60,20,12,.28),0 2px 6px rgba(60,20,12,.18);background:#fff}
+#win img,#win div{position:absolute}#wf{left:82px;top:236px;width:791px;height:331px;overflow:hidden}
+#F{overflow:hidden;background:#7A1F12}#F img{position:absolute;max-width:none}
+#G{overflow:visible;left:0;top:0;width:100px;height:100px;transform-origin:0 0}
+.cap{left:0;right:0;text-align:center;font-weight:600;letter-spacing:-.04em;line-height:1.1;font-size:78px}
+.cap span{display:inline-block;margin:0 .13em}
+#pill{background:#7A1F12;color:#EAF6EF;border-radius:44px;padding:44px 52px;font-size:40px;line-height:1.38;letter-spacing:-.02em;font-weight:500;overflow-wrap:anywhere}
+#name{text-align:center;font-weight:500;font-size:30px;letter-spacing:-.02em}
+#word{left:0;right:0;text-align:center;font-weight:700;letter-spacing:-.055em;font-size:152px;line-height:1}
+#url{left:0;right:0;text-align:center;font-weight:500;letter-spacing:-.025em;font-size:44px;line-height:1.5}
+#credit{left:0;right:0;text-align:center;font-size:25px;font-weight:500;opacity:.75}
+#fast{font-size:12px;font-weight:600;left:944px;top:322px;color:#7A1F12}
 </style><body>
-<div id=strip><img></div><div id=film><img></div>
-<div id=win><div id=wi style="position:absolute;transform-origin:0 0;width:1280px;height:763px"><img id=wu width=1280><img id=wp width=920 style="top:84px"><div id=wf style="position:absolute;left:82px;top:236px;width:791px;height:331px;overflow:hidden"><img width=791></div><svg class=cur id=wc width=26 viewBox="0 0 24 24"><path d="M4 2l15 12.500-7 .8 4 7-3 1.600-3.800-7.100L4 21.500z" fill="#000" stroke="#fff" stroke-width="1.500"/></svg></div></div>
-<div id=card><img></div><div id=pop style="overflow:visible"><svg class=cur id=cc width=80 viewBox="0 0 24 24"><path d="M4 2l15 12.500-7 .8 4 7-3 1.600-3.800-7.100L4 21.500z" fill="#000" stroke="#fff" stroke-width="1.500"/></svg></div>
-<div id=term></div><div id=brand></div><div id=cap></div><div id=fast>sped up</div><div id=credit>Film: Spring by Blender Studio, CC BY 4.0. AI voice.</div>
+<div id=win><img id=wu width=1280><div id=pg style="inset:0"><img src="rec/page.png" width=920 style="top:84px"><div id=wf><img width=791></div></div><div id=hide style="left:420px;top:292px;width:80px;height:80px;background:#fff"></div><div id=fast>Sped up</div>
+<svg id=cur style="position:absolute;left:0;top:0;transform-origin:0 0;filter:drop-shadow(0 2px 3px #0005)" width=24 viewBox="0 0 24 24"><path d="M4 2l15 12.500-7 .8 4 7-3 1.600-3.800-7.100L4 21.500z" fill="#111" stroke="#fff" stroke-width="1.500"/></svg></div>
+<div id=pill></div><div id=F><img></div><div id=name></div>
+<svg id=G viewBox="0 0 100 100"><path id=tri d="M-24 -17L24 -17L0 14z" stroke-width="11" stroke-linejoin="round"/><rect id=bar y="70" height="11.5" rx="5.75"/></svg>
+<div id=caps></div><div id=word>Downloader</div><div id=url></div><div id=credit>Film: Spring by Blender Studio, CC BY 4.0. AI voice.</div>
 <script>
-// The guide video's picture at time t (seconds): the voice's lines set the cuts (rec/voice.json).
-const $=i=>document.getElementById(i),W=innerWidth,H=innerHeight,T=H>1500
-const L=T?{top:150,film:540,cap:[790,200],low:1015,k:2.6}:{top:0,film:470,cap:[562,190],low:775,k:2.55}
-const box=(e,x,y,w,h)=>Object.assign($(e).style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'})
-const cw=349,ch=196,cx=(W-cw*L.k)/2
-box('strip',0,L.top,W,77);box('film',0,L.top+77,W,L.film);box('win',0,L.top,W,L.film+77);box('term',0,L.top,W,L.film+77)
-box('card',cx,L.low,cw*L.k,ch*L.k);box('pop',cx,L.low,cw*L.k,ch*L.k);box('cap',50,L.cap[0],W-100,L.cap[1]);box('brand',0,L.low+30,W,440)
-box('fast',0,L.low+ch*L.k+10,W,34);box('credit',0,L.low+ch*L.k+(T?10:14),W,34)
-$('cap').style.fontSize='84px'
-const ease=x=>{x=Math.min(1,Math.max(0,x));return 1-(1-x)**3},mix=(a,b,x)=>a+(b-a)*x
-const map=(k,t)=>{for(let i=1;i<k.length;i++)if(t<=k[i][0]){const [a,b]=k[i-1],[c,d]=k[i];return b+(d-b)*Math.max(0,t-a)/(c-a)}return k.at(-1)[1]}
-let R,V,G
+// One continuous take: a play button turns into the logo, the logo becomes the app, the app's video becomes a file, the file becomes the logo, and it turns back.
+// render(t) draws time t; the voice's lines (rec/voice.json) set the moments, springs do the moving.
+const $=i=>document.getElementById(i),W=innerWidth,H=innerHeight,T=H>1500,CY=T?900:755,CAP=T?250:84
+const mix=(a,b,x)=>a+(b-a)*x,mixA=(a,b,x)=>a.map((v,i)=>mix(v,b[i],x))
+const S=(x,w=9)=>x<=0?0:1-Math.exp(-w*x)*(1+w*x)                                     // no overshoot
+const B=(x,w=13,z=.62)=>{if(x<=0)return 0;const d=w*Math.sqrt(1-z*z);return 1-Math.exp(-z*w*x)*(Math.cos(d*x)+z*w/d*Math.sin(d*x))} // a little
+const map=(k,t)=>{if(t<=k[0][0])return k[0][1];for(let i=1;i<k.length;i++)if(t<=k[i][0]){const [a,b]=k[i-1],[c,d]=k[i];return b+(d-b)*(t-a)/(c-a)}return k.at(-1)[1]}
+const chain=(first,keys,t)=>keys.reduce((v,[at,to,w])=>{const x=S(t-at,w);return x?mixA(v,to,x):v},first)
+let R,V,TOTAL
 const at=(l,t)=>{let r=l[0][1];for(const [a,f] of l){if(a>t)break;r=f}return 'rec/'+r}
 const set=async(e,s)=>{if(e.dataset.s!==s){e.dataset.s=s;e.src=s;await e.decode()}}
-const clip=(n,t,max)=>`rec/film/${n}/${String(Math.min(max,1+Math.max(0,Math.floor(t*30)))).padStart(3,'0')}.jpg`
-const N={fire:120,dawn:90,girl:120,dog:180,smile:39}
-const logo=s=>`<svg width=${s} viewBox="0 0 100 100"><rect width="100" height="100" rx="22.5" fill="#FFD21F"/><path d="M26 25L74 25L50 56z" fill="#111" stroke="#111" stroke-width="11" stroke-linejoin="round"/><rect x="20.5" y="70" width="59" height="11.5" rx="5.75" fill="#111"/></svg>`
-function groups(){const g=[];for(const [a,b,s] of V){const w=s.split(' '),len=w.reduce((n,x)=>n+x.length+2,0);let t=a,cur=null
- for(const x of w){const d=(b-a)*(x.length+2)/len;if(!cur||cur.w.length>=4||/[.,]$/.test(cur.w.at(-1)[0])||cur.w.map(y=>y[0]).join(' ').length+x.length>24){cur={a:t,w:[]};g.push(cur)}cur.w.push([x,t]);t+=d}}return g}
-window.boot=async()=>{R=await(await fetch('rec/rec.json')).json();V=await(await fetch('rec/voice.json')).json();G=groups();return window.TOTAL=V.at(-1)[1]+.35}
+const N={open:216,page:240,file:84,dog:300}
+const clip=(n,x)=>{const f=Math.floor(x*60),m=N[n]-1,q=((f%(2*m))+2*m)%(2*m);return `rec/film/${n}/${String((q>m?2*m-q:q)+1).padStart(3,'0')}.jpg`}
+window.boot=async()=>{R=await(await fetch('rec/rec.json')).json();const v=await(await fetch('rec/voice.json')).json();V=v.lines;return TOTAL=v.total}
 window.render=async t=>{
- const e=R.ev,s=V.map(v=>v[0]),n=s.findLastIndex(x=>t>=x-.05),u=t-s[n],loop=t>=V.at(-1)[1]+.02
- const show=(...a)=>{for(const i of['strip','film','win','card','pop','term','brand','fast','credit'])$(i).style.display=a.includes(i)?'':'none'}
- $('brand').style.display='flex'
- const film=async(c,o=0,p=.5)=>{await set($('strip').firstChild,at(R.ui,e.click));Object.assign($('strip').firstChild.style,{width:1280*1.93+'px',left:-96*1.93+'px',top:-40*1.93+'px'})
-  const i=$('film').firstChild;await set(i,clip(c,u+o,N[c]));const w=L.film*1146/480*(1.1-.1*ease(u*1.5));Object.assign(i.style,{width:w+'px',left:-(w-W)*p+'px',top:-(w*480/1146-L.film)/2+'px'})}
- const card=async(rt,cu)=>{const i=$('card').firstChild;await set(i,at(R.ui,rt));Object.assign(i.style,{width:1280*L.k+'px',left:-926*L.k+'px',top:-120*L.k+'px'})
-  if(cu)$('cc').style.transform=`translate(${cu[0]}px,${cu[1]}px) scale(${cu[2]})`;$('cc').style.display=cu?'':'none'}
- const bx=(e.btn.x-926+e.btn.width*.62)*L.k,by=(e.btn.y-120+e.btn.height*.5)*L.k
- const press=(c,d)=>[mix(bx+170,bx,ease((u-c+.45)/.4)),mix(by+260,by,ease((u-c+.45)/.4)),Math.abs(u-c)<.07?.8:1]
- const slide=(i,x)=>$(i).style.transform=`translateY(${mix(500,0,ease(x*3.2))}px)`
- for(const i of['card','pop','brand'])$(i).style.transform=''
- const brand=(sub)=>$('brand').innerHTML=logo(170)+`<div style="font-weight:700;font-size:104px;letter-spacing:-.045em;margin-top:18px">Downloader</div><div style="font-size:${sub.length>24?46:44}px;font-weight:600;color:#FFD21F;letter-spacing:-.02em;margin-top:8px">${sub}</div>`
- if(loop){show('strip','film','card');const q=u;await set($('film').firstChild,clip('fire',0,1));await film('fire',-q,.8);await card(e.click-.4)}
- else if(n<=0){show('strip','film','card','pop',...(t>.65&&t<1.9?['fast']:[]));await film('fire',0,.8);await card(map([[0,e.click-.4],[.55,e.click],[.65,e.click+.6],[1.9,e.saved+.3],[3,e.saved+1.5]],t),press(.55))}
- else if(n<=2){show('win','brand');brand('Free and open source');if(n==1)slide('brand',u)
-  const w=$('wi').style;if(n==1){await set($('wu'),at(R.ui,e.click-.3));await set($('wp'),'rec/page.png');await set($('wf').firstChild,clip('dawn',u,N.dawn));const z=W/1280*(1+.05*u);w.transform=`scale(${z}) translate(${-(1280-W/z)}px,0)`}
-  else{await set($('wu'),at(R.ui,map([[0,e.focus+.2],[.38,e.paste-.05],[.42,e.paste+.5],[1,e.enter-.05]],u)));w.transform=`scale(1.4) translate(-84px,0)`}
-  for(const i of['wp','wf','wc'])$(i).style.display=(i==='wc')===(n==2)?'':'none';$('wc').style.transform='translate(330px,62px)'}
- else if(n<=4){show('strip','film','card','pop',...(n==4&&u>.35&&u<.8?['fast']:[]));if(n==3){await film('girl',0,.5);slide('card',u-.1);slide('pop',u-.1);await card(e.click-.4)}
-  else{await film('dog',0,.55);await card(map([[0,e.click-.3],[.25,e.click],[.35,e.click+.6],[.8,e.saved+.3],[2,e.saved+1.5]],u),press(.25))}}
- else if(n==5){show('term','card');const q='Download the video on https://video.blender.org/w/3d95fb3d-c866-42c8-9db1-fe82f48ccb95',c=Math.floor(Math.max(0,u-.15)*55)
-  $('term').innerHTML=`<div><b style="color:#FFD21F">&gt;</b> ${q.slice(0,c)}${c<q.length?'▌':''}</div>`+(u>1.9?`<div><b style="color:${u>2.6?'#4ade80':'#777'}">●</b> downloader: download_video</div>`:'')+(u>2.6?`<div style="color:#a1a1aa">state: <span style="color:#4ade80">done</span>, 51.7 MB<br><span style="color:#fff">~/Downloads/Spring - Blender Open Movie - Blender Video.mp4</span></div>`:'')
-  $('card').style.display=u>2.6?'':'none';if(u>2.6){const i=$('card').firstChild;await set(i,clip('smile',u-2.6,N.smile));const w=cw*L.k*1.36;Object.assign(i.style,{width:w+'px',left:-w*.22+'px',top:'0px'});slide('card',u-2.6)}}
- else{show('strip','film','brand','credit');if(n==6)await film('dog',2.1,.6);else{await film('dog',2.1+s[7]-s[6],.6)}brand('github.com/damrtnk/downloader');if(n==6)slide('brand',u)}
- const g=loop?null:G.findLast(x=>t>=x.a-.03);$('cap').innerHTML=g?g.w.map(([x,a],i)=>`<b class="${t>=a-.03&&!(g.w[i+1]&&t>=g.w[i+1][1]-.03)?'on':''}">${x}</b>`).join(''):''
+ const e=R.ev,s=V.map(v=>v[0]),z=V.map(v=>v[1])
+ const m={turn:s[1]+.12,rise:z[1]+.12,dock:z[1]+.2,paste:s[2]+.28,load:s[2]+.72,near:s[2]+1.25,click:s[3]+.42,saved:s[3]+1.15,lift:z[3]-.02,agent:s[4]-.38,send:s[4]+1.25,done:s[4]+1.75,logo:s[5]-.42,back:TOTAL-.95}
+ // The window and its camera: [x, y of the window's point in the middle, zoom]
+ const far=[640,-1250,.8],whole=[640,381,W/1280*.93]
+ const c=chain(far,[[m.rise,whole,8],[m.near,[1099,T?168:178,2.55],6.5],[m.lift,[1099,-1000,1.5],6]],t),k=c[2]
+ const X=x=>W/2+(x-c[0])*k,Y=y=>CY+(y-c[1])*k,box=b=>[X(b.x)+b.width*k/2,Y(b.y)+b.height*k/2,b.width*k,b.height*k]
+ const wo=t>m.rise&&t<m.agent+1;$('win').style.display=wo?'':'none'
+ if(wo){
+  $('win').style.transform=`translate(${X(0)}px,${Y(0)}px) scale(${k})`
+  await set($('wu'),at(R.ui,map([[m.paste-.15,e.focus-.3],[m.paste-.05,e.focus+.2],[m.paste,e.paste-.05],[m.paste+.06,e.paste+.5],[m.load,e.enter],[m.load+.05,e.found+1.8],[m.click,e.click-.1],[m.click+.12,e.click+.7],[m.saved,e.saved+.3],[m.saved+2,e.saved+2]],t)))
+  const pg=t>m.load;$('pg').style.display=pg?'':'none';if(pg)await set($('wf').firstChild,clip('page',t-m.load))
+  $('hide').style.display=t<m.dock+.34?'':'none';$('fast').style.display=t>m.click+.12&&t<m.saved?'':'none'
+  const p=chain([700,560],[[m.paste-.45,[250,66],13],[m.near-.1,[1150,330],6],[m.click-.42,[e.btn.x+e.btn.width*.68,e.btn.y+20],11]],t)
+  const down=Math.max(0,1-Math.abs(t-m.click)/.09,1-Math.abs(t-m.paste+.1)/.09)
+  $('cur').style.transform=`translate(${p[0]}px,${p[1]}px) scale(${1-.18*down})`}
+ // The actor F: film card > logo tile > the app's start page > (thumbnail) file card > logo tile > film card. [cx, cy, w, h, radius]
+ const open=[W/2,CY+(T?20:30),920,T?1060:980,52],tile=[W/2,CY-20,400,400,90],small=[...box(e.logo),16.2*k]
+ const card=[W/2,CY+10,920,385,30],up=[W/2,CY-1100,920,385,30],low=[W/2,CY+(T?250:215),920,385,30],end=[W/2,CY-150,330,330,74]
+ let f=open,film='open',ft=t+.8,fo=1,vis=t<m.dock+.55
+ if(t<m.lift){f=mixA(open,tile,B(t-m.turn,11,.72));f=mixA(f,small,S(t-m.dock,10));fo=1-S(t-m.turn-.02,14)}
+ else if(t<m.agent+.5&&t<m.done){vis=true;film='page';ft=t-m.load;f=mixA([...box(e.thumb),6*k],card,B(t-m.lift,9,.8));f=mixA(f,up,S(t-m.agent,8))}
+ else{vis=t>m.done;film='file';ft=t-m.done;f=mixA([W/2,H+400,920,385,30],low,B(t-m.done,10,.78));f=mixA(f,end,B(t-m.logo,10,.76));fo=1-S(t-m.logo-.04,13)
+  if(t>m.back){film='open';ft=t-TOTAL+.8;f=mixA(end,open,B(t-m.back-.22,10,.86));fo=S(t-m.back-.26,12)}}
+ const F=$('F'),Fi=F.firstChild;F.style.opacity=1;F.style.display=vis?'':'none'
+ if(vis){Object.assign(F.style,{left:f[0]-f[2]/2+'px',top:f[1]-f[3]/2+'px',width:f[2]+'px',height:f[3]+'px',borderRadius:f[4]+'px',boxShadow:fo>.5?'0 24px 60px rgba(60,20,12,.25)':'none'})
+  await set(Fi,clip(film,ft));const px=film==='open'?.79:.5,A=1920/804,h=Math.max(f[3],f[2]/A)*1.02,w=h*A;Object.assign(Fi.style,{width:w+'px',height:h+'px',left:-(w-f[2])*px+'px',top:-(h-f[3])/2+'px',opacity:fo})}
+ // The glyph: a play triangle that turns 90 degrees and lands on its line
+ const early=t<m.dock+.55,late=t>m.logo;$('G').style.display=early||late?'':'none'
+ if(early||late){const q=early?B(t-m.turn,10,.5):late&&t<m.back?1:1-B(t-m.back,10,.6),app=early?1:S(t-m.logo-.1,12),u=mix(3.7,f[2]/100,early?S(t-m.turn,11):1-S(t-m.back-.2,9))
+  $('G').style.transform=`translate(${f[0]-50*u}px,${f[1]-50*u}px) scale(${u})`
+  const drop=early?-9*Math.sin(Math.PI*Math.min(1,Math.max(0,(t-m.turn)/.42))):mix(-46,0,B(t-m.logo-.12,12,.6))*(t<m.back?1:0)
+  $('tri').setAttribute('transform',`translate(${mix(52,50,q)} ${mix(50,42,q)+drop}) rotate(${-90*(1-q)})`)
+  const l=early?B(t-m.turn-.2,14,.6):t<m.back?B(t-m.logo-.2,14,.6):1-S(t-m.back,18);$('bar').setAttribute('width',Math.max(0,59*l));$('bar').setAttribute('x',50-29.5*l)
+  const to=early?S(t-m.turn-.05,14):t<m.back?1:1-S(t-m.back-.2,14),toApp=0,gone=early?1-S(t-m.dock-.36,26):1
+  const col=(a,b,x)=>'rgb('+mixA(a,b,x).map(Math.round)+')',cream=[255,250,242],cel=[169,214,192],bri=[122,31,18],g=toApp?col(cel,bri,toApp):col(cream,cel,to)
+  if(toApp)F.style.background=col(bri,cel,toApp);else F.style.background='#7A1F12'
+  for(const i of['tri','bar']){$(i).setAttribute('fill',g);if(i==='tri')$(i).setAttribute('stroke',g)}$('G').style.opacity=early?gone:app;F.style.opacity=gone}
+ // The file's name under it
+ const nm=t>m.lift&&t<m.agent+.4?S(t-m.lift-.3,12)*(1-S(t-m.agent,14)):0;$('name').style.opacity=nm
+ $('name').innerHTML='Spring - Blender Open Movie - Blender Video.mp4<br>51.7 MB, in Downloads';Object.assign($('name').style,{left:0,right:0,top:f[1]+f[3]/2+34+'px',lineHeight:1.5})
+ // The agent
+ const pi=B(t-m.agent-.08,10,.8),po=S(t-m.logo,10),pl=$('pill');pl.style.display=t>m.agent&&t<m.logo+.6?'':'none'
+ const q='Download the video on video.blender.org/w/3d95fb3d-c866-42c8-9db1-fe82f48ccb95',n=Math.floor(map([[m.agent+.3,0],[m.send-.1,q.length]],t))
+ pl.innerHTML=`${q.slice(0,n)}<span style="opacity:0">${q.slice(n)}</span><div style="margin-top:26px;font-size:32px;color:#A9D6C0;opacity:${S(t-m.send,14)}">${t<m.done?'download_video, running':'download_video, done: 51.7 MB'}</div>`
+ Object.assign(pl.style,{opacity:1-S(t-m.logo,16),left:(W-920)/2+'px',width:'920px',top:CY-(T?350:385)+mix(900,0,pi)-70*po+'px'})
+ // What the voice says, word by word, in one place
+ let o='';V.slice(0,5).forEach(([a,b,x],i)=>{const out=S(t-(V[i+1][0]-(i==1||i>2?.42:.32)),18),w=x.split(' ');if((i&&t<a-.1)||(out>.985&&!(i==0&&t>m.back+.45)))return
+  const len=w.reduce((n,y)=>n+y.length+2,0);let g=a;o+=`<div class=cap style="position:absolute;top:${CAP-(i==0&&t>m.back?0:26*out)}px;opacity:${i==0&&t>m.back?S(t-m.back-.45,16):1-out};width:${W}px;padding:0 60px">`+w.map(y=>{const r=i==0?1:S(t-g+.1,15);g+=(b-a)*(y.length+2)/len;return `<span style="opacity:${r};transform:translateY(${26*(1-r)}px)">${y}</span>`}).join('')+'</div>'})
+ $('caps').innerHTML=o;$('caps').style.left=0
+ // The name
+ const w1=B(t-m.logo-.3,11,.8),w2=S(t-m.logo-.75,9),wo2=1-S(t-m.back+.05,16);$('word').style.display=$('url').style.display=$('credit').style.display=t>m.logo?'':'none'
+ Object.assign($('word').style,{top:CY+70+mix(70,0,w1)+'px',opacity:S(t-m.logo-.3,12)*wo2});$('url').innerHTML='Free and open source<br><b>github.com/damrtnk/downloader</b>'
+ Object.assign($('url').style,{top:CY+250+mix(40,0,w2)+'px',opacity:w2*wo2});Object.assign($('credit').style,{top:(T?1440:H-70)+'px',opacity:.75*w2*wo2})
 }
 </script>
