@@ -155,8 +155,8 @@ export async function run() {
     try {
       const tools = (await agent.client.listTools()).tools;
       const size = JSON.stringify(tools).length;
-      check(`the 13 tools' definitions take ${size} characters; every wait says "at most"`, () =>
-        assert.ok(tools.length === 13 && size < 9000 && tools.filter((t) => t.inputSchema.properties?.wait_seconds).every((t) => /at most/.test(t.inputSchema.properties.wait_seconds.description)))
+      check(`the 14 tools' definitions take ${size} characters; every wait says "at most"`, () =>
+        assert.ok(tools.length === 14 && size < 9000 && tools.filter((t) => t.inputSchema.properties?.wait_seconds).every((t) => /at most/.test(t.inputSchema.properties.wait_seconds.description)))
       );
       const started = Date.now();
       const d = await agent.once('download_video', { page_url: site.url, wait_seconds: 30 });

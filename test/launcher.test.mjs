@@ -179,7 +179,7 @@ async function realAppImage(done) {
   } finally {
     await client.close();
   }
-  done(`AppImage: <launcher> --mcp answers tools/list (${tools.length} tools)`, () => assert.equal(tools.length, 13));
+  done(`AppImage: <launcher> --mcp answers tools/list (${tools.length} tools)`, () => assert.equal(tools.length, 14));
 
   const moved = path.join(apps, 'downloader-linux-x64.AppImage');
   fs.renameSync(first, moved);

@@ -153,6 +153,7 @@ args = ["--mcp"]
 <br>
 
 - `open_page`: open a page and list the videos found on it, main one first
+- `list_posts`: the latest videos of a profile or a channel, to download one by one
 - `list_videos`: list them again, for players that load late
 - `download_video`: download one, at the default quality or the one you pick, with the file name and folder you give if you like. Or give it just a page address: it takes that page's main video.
 - `download_status`: follow a download. No call waits more than 50 seconds, so agents that give up on a tool after a minute (Codex, Pi) never do.
@@ -174,6 +175,7 @@ Some agents do better with a plain command than with tools. The same app is one:
 ```sh
 downloader get https://example.com/watch/123 --json
 downloader list https://example.com/watch/123 --json
+downloader posts https://www.instagram.com/nasa/ --count=5 --json
 ```
 
 `get` saves the page's main video and prints one JSON line with the file's path. `list` prints the videos on the page.

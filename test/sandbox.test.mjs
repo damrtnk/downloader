@@ -73,7 +73,7 @@ export async function run() {
   const agent = await connect({ DOWNLOADER_IN_CONTAINER: '1' }, BUILT_APP ? ['--no-sandbox'] : [], { log: true });
   try {
     const tools = (await agent.client.listTools()).tools.map((t) => t.name);
-    check(`DOWNLOADER_IN_CONTAINER=1: the agent starts and lists ${tools.length} tools`, () => assert.equal(tools.length, 13));
+    check(`DOWNLOADER_IN_CONTAINER=1: the agent starts and lists ${tools.length} tools`, () => assert.equal(tools.length, 14));
     check(`...and says on stderr: "${CONTAINER_LINE.slice(0, 80)}..."`, () => assert.ok(agent.log.includes(CONTAINER_LINE), agent.log.join('\n')));
     // Honest: its page processes really run without the sandbox (Linux, from the source).
     if (process.platform === 'linux' && !BUILT_APP) {

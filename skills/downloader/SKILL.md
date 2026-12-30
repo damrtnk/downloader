@@ -26,6 +26,7 @@ If none is there, ask the user where it is, or point them to https://github.com/
 downloader get <page-url> --json                 # the page's main video
 downloader list <page-url> --json                # the videos on the page
 downloader get <page-url> --video=<url> --json   # one from list, by its url
+downloader posts <profile-url> --count=5 --json  # a profile's latest videos, then get each
 ```
 
 Options for `get`: `--quality=720p` (one of the video's qualities from `list`), `--name="File name"`, `--dir=<folder>`, `--wait=<seconds>` (how long to wait for videos to show up, default 20). Without `--quality`, `--dir` or `--name` it uses the app's Settings: 1080p or the next lower, the Downloads folder, the page title. Always write the value after `=`: on Windows the app quits at once (exit code -1, no output) when a separate word follows the page address.
@@ -43,6 +44,8 @@ If the `downloader` MCP tools are there, the usual flow:
 1. `open_page(url)` lists the videos, main one first, each with an `id`.
 2. `download_video(video_id)` starts it and answers at once with a download `id` and the `file` path. Or `download_video(page_url)` alone: opens the page and takes its main video in one call.
 3. `download_status(download_id, wait_seconds: 30)` until `state` is `done`. Every wait stops after 50 s so no call times out; just call again.
+
+Several videos of one creator: `list_posts(profile_url, count)` gives page addresses, newest first; `download_video(page_url, name)` each of them, with a name of your own (some sites give every page the same title).
 
 When nothing shows up: `screenshot`, then `click` at the Play button or the cookie banner's button (screenshot pixels), then `list_videos`. If a click set off a pop-up ad, the ad blocker refused it and `popup_blocked` has its address; `open_page` it only if you need that page. A page that won't play with the ad blocker: tell the user, and turn it off for that site (`set_ad_blocking(on: false)`) only if they say so.
 

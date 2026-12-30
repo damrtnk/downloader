@@ -9,6 +9,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { click } from './click.js';
 import { openWithin, waitForVideos, pickVideo } from './cli.js';
+import { listPosts } from './posts.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // No tool call blocks for longer than this: many agents give up on a call after
@@ -27,6 +28,7 @@ export async function startMcp(api) {
       instructions:
         'A video downloader with its own browser. Flow: open_page(url) → download_video(video_id) → download_status(download_id) until done. ' +
         'Or in one call: download_video(page_url) downloads the page\'s main video. ' +
+        'Several videos of one creator: list_posts(profile_url), then download_video(page_url) for each. ' +
         'Videos show up as the page loads them; if none do, take a screenshot and click Play or a cookie banner, then list_videos. ' +
         'The list starts with the main video (main: true); ads are left out. DRM-protected and encrypted videos are refused on purpose. ' +
         'Waits stop after ' + MAX_WAIT + ' s per call so no call times out: then call download_status again. ' +
@@ -70,6 +72,26 @@ export async function startMcp(api) {
       await sleep(capped(wait_seconds));
       const s = api.state();
       return json({ url: s.url, title: s.title, ad_blocking: s.ad_blocking.on, videos: s.videos });
+    }
+  );
+
+  server.registerTool(
+    'list_posts',
+    {
+      title: "List a profile's latest videos",
+      description:
+        "The latest videos of a profile or a channel (YouTube, Instagram; X lists posts, also those without a video; TikTok often refuses), newest first, as page addresses: give each to download_video as page_url. When the site wants a login, it says so.",
+      inputSchema: {
+        profile_url: z.string().describe('The profile or channel, e.g. https://www.instagram.com/nasa/'),
+        count: z.number().int().min(1).max(100).default(12).describe('At most this many (default 12)'),
+      },
+    },
+    async ({ profile_url, count }) => {
+      try {
+        return json(await listPosts(api, profile_url, { count }));
+      } catch (e) {
+        return fail(e.message);
+      }
     }
   );
 
