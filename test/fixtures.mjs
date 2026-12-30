@@ -17,6 +17,7 @@
 //                      pieces through bytestart/byteend in the query (Facebook style)
 //   pieces/bili/       a video-only and an audio-only .m4s, both served as video/mp4,
 //                      fetched in pieces through Range headers (Bilibili style)
+//   pieces/near/       the page's own video and a longer, sharper recommendation within 1 s of it
 //   embedded/meta/     the player fetches a video-only 360p file in query pieces (no audio),
 //                      then a JSON answer that carries a URL-encoded DASH manifest (MPD) with
 //                      720p, 360p and an audio file (Instagram/Facebook style)
@@ -82,7 +83,7 @@ const ENC = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '
 const HLS = ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'];
 
 // Bump when the site changes, so an old built copy is rebuilt.
-const VERSION = '2.21b';
+const VERSION = '2.21c';
 
 // Ad-network host names the test pages use, all mapped to this machine by
 // Chromium's --host-resolver-rules, so no request leaves it.
@@ -301,7 +302,7 @@ function buildVimeo(dir) {
 const FRAG = ['-movflags', '+frag_keyframe+empty_moov+default_base_moof+global_sidx'];
 function buildPieces(dir) {
   const d = (p) => path.join(dir, 'pieces', p);
-  for (const sub of ['one', 'fb', 'bili']) fs.mkdirSync(d(sub), { recursive: true });
+  for (const sub of ['one', 'fb', 'bili', 'near']) fs.mkdirSync(d(sub), { recursive: true });
   // (a) a progressive MP4, moov at the end, and an unrelated 3 s clip.
   ff([...SRC_V('640x360'), ...SRC_A, ...ENC, d('one/main.mp4')]);
   ff(['-f', 'lavfi', '-i', 'testsrc2=size=480x270:rate=25:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=3', ...ENC, '-movflags', '+faststart', d('one/clip.mp4')]);
@@ -311,6 +312,20 @@ function buildPieces(dir) {
   ff([...SRC_A, '-vn', '-c:a', 'aac', '-b:a', '96k', ...FRAG, '-frag_duration', '1000000', d('fb/audio.mp4')]);
   fs.copyFileSync(d('fb/v360.mp4'), d('bili/12345-1-30016.m4s'));
   fs.copyFileSync(d('fb/audio.mp4'), d('bili/12345-1-30216.m4s'));
+  // (d) the page's own video and a recommendation 0.8 s longer and sharper, both whole files (TikTok).
+  fs.copyFileSync(d('one/main.mp4'), d('near/own.mp4'));
+  ff(['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25:duration=6.8', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=6.8', ...ENC, '-b:v', '3M', '-movflags', '+faststart', d('near/next.mp4')]);
+  fs.writeFileSync(
+    d('near/index.html'),
+    `<!DOCTYPE html><title>Near lengths</title><video id="v" width="640" height="360" controls></video><script>
+(async () => {
+  const get = async (u) => URL.createObjectURL(await (await fetch(u)).blob());
+  await get('next.mp4');
+  v.src = await get('own.mp4');
+  v.play().catch(() => {});
+})();
+</script>`
+  );
   const size = (p) => fs.statSync(d(p)).size;
   // A player: fetches each file in 100 KB pieces, interleaved, the way the page asks for them.
   const page = (title, how, files) => `<!DOCTYPE html><html><head><title>${title}</title></head><body style="font-family:sans-serif">

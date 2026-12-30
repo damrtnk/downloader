@@ -178,11 +178,16 @@ export async function probeMp4(read, size) {
 // --- Grouping --------------------------------------------------------------
 
 // Files that play together have the same length; anything else is another
-// video (a recommendation, a preview). Files of unknown length stay alone.
+// video (a recommendation, a preview). Files of unknown length stay alone. Two
+// files that each have picture and sound are complete on their own: they are
+// one video in two qualities only when their lengths are the same, else a
+// recommendation of nearly the same length would pass for a quality of it.
+const complete = (f) => !!f.info?.hasVideo && !!f.info?.hasAudio;
+const plays = (a, b) => Math.abs(a.duration - b.duration) <= (complete(a) && complete(b) ? 0.1 : Math.max(1, 0.02 * b.duration));
 export function groupFiles(files) {
   const groups = [];
   for (const f of [...files].sort((a, b) => a.order - b.order)) {
-    const g = f.duration && groups.find((x) => x.duration && Math.abs(x.duration - f.duration) <= Math.max(1, 0.02 * f.duration));
+    const g = f.duration && groups.find((x) => x.duration && x.files.every((y) => plays(y, f)));
     if (g) g.files.push(f);
     else groups.push({ duration: f.duration, files: [f] });
   }

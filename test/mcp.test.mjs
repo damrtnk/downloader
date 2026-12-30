@@ -204,12 +204,17 @@ export async function run() {
     check(`(c) a video .m4s and an audio .m4s in Range pieces are one entry (${desc(bili)})`, () =>
       assert.ok(bili.length === 1 && bili[0].kind === 'pieces' && bili[0].can_download && bili[0].qualities.join() === '360p' && bili[0].duration_s === DURATION)
     );
+    const near = (await call('open_page', { url: `${site.url}pieces/near/`, wait_seconds: 4 })).data.videos;
+    check(`(d) a recommendation 0.8 s longer than the page's own video is another video, and not the main one (${desc(near)})`, () =>
+      assert.ok(near.length === 2 && near.every((v) => v.qualities.join() === '360p') && near[0].main && near[0].duration_s === DURATION)
+    );
     // Downloads right after listing: a page's newer listing replaces the ids, so open each page again.
     for (const [label, pageUrl, pick, quality, expectHeight] of [
       ['(a) MP4 in Range pieces', 'pieces/one/', (vs) => vs.find((v) => v.duration_s === DURATION), undefined, 360],
       ['(b) query pieces, best quality', 'pieces/fb/', (vs) => vs[0], undefined, 720],
       ['(b) query pieces, asked for 360p', 'pieces/fb/', (vs) => vs[0], '360p', 360],
       ['(c) .m4s in Range pieces', 'pieces/bili/', (vs) => vs[0], undefined, 360],
+      ['(d) the own video next to one of nearly its length', 'pieces/near/', (vs) => vs[0], undefined, 360],
     ]) {
       const v = pick((await call('open_page', { url: `${site.url}${pageUrl}`, wait_seconds: 3 })).data.videos);
       const started = await call('download_video', { video_id: v.id, quality });

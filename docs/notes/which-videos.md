@@ -1,5 +1,13 @@
 # Which videos: what we learned
 
+## 2026-12-30: a recommendation of nearly the same length was saved instead of the page's video
+
+- Seen on TikTok, v0.1.4: 2 of 4 links saved a neighbour (39.1 s instead of 38.1 s; the channel's newest 72 s video instead of 72.6 s). It came and went: only when TikTok had fetched that neighbour before the pick.
+- Cause: files whose lengths are within 1 s or 2 % were taken for one video in several qualities (`groupFiles`), and the bigger file won as the better quality. The tolerance is for a picture and its separate sound.
+- Now: two files that each have picture and sound are one video only when their lengths are within 0.1 s; and a playing element is matched to the video nearest to its length, not to any within the tolerance (`rank`).
+- Left: two different videos within 0.1 s of each other are still taken for one.
+- Tests: `pieces/near/` in the MCP suite (saved 6.8 s before, 6.0 s now); the three real TikTok links, compared with yt-dlp by length and picture.
+
 ## 2026-12-06 — Task 2.13 (fewer wrong offers: ads, previews, audio only, signed parts)
 
 - Ad list: Anudeep's Blacklist, `adservers.txt` (https://github.com/anudeepND/blacklist), MIT (Copyright (c) 2018 Anudeep ND), last commit to the file `5179d7e` (2025-12-27), fetched 2026-12-06; 42,531 host names, about 1 MB as `src/adlist/adservers.txt` (only the `0.0.0.0 ` prefix and the header dropped), license next to it. Why this one: the only maintained list found with a permissive, attribution-only license that covers the named networks. Peter Lowe's list (3,579 entries, covers nearly all of them) has no license text anywhere; AdAway (CC BY 3.0) misses ExoClick, JuicyAds; EasyList and most others are GPL or CC BY-SA; StevenBlack mixes sources. The list names subdomains only (`ads.exoclick.com`, `s0.2mdn.net`, not `2mdn.net`), so `src/adlist/extra.txt` (ours) adds the networks' whole domains and their creative CDNs: doubleclick.net, 2mdn.net, googlesyndication.com, ExoClick (exoclick.com, exosrv.com, exdynsrv.com, magsrv.com, realsrv.com, afcdn.net), TrafficJunky (trafficjunky.net/.com, adtng.com), juicyads.com, plus two path rules: `gvt1.com/videoplayback/` (Google Ad Manager's video creatives, from what I know of IMA; not seen live) and `ttwstatic.com/obj/tiktok_web_login_static/` (TikTok's login-dialog promo clip). Matching: the host and each parent domain; a path rule also needs the path start. Video CDNs checked not to match (googlevideo, tiktok, cloudfront, jwplayer, boltdns, loom, twimg, cdninstagram): the list has 67 single `*.cloudfront.net` hosts (none of the ones above) and `metrics.brightcove.com`, nothing that serves page videos.

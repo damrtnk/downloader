@@ -1201,7 +1201,9 @@ export class Core extends EventEmitter {
       // A manifest's entry that a plain file was folded into (foldPlain): that file's element.
       for (const u of v.playedAs || []) m ||= byUrl.get(u);
       if (!m && v.kind !== 'file') {
-        const fits = streams.filter((x) => (v.kind === 'unsupported' ? x.src : sameLength(x.duration, v.duration)));
+        // Of several videos within the tolerance, an element plays the one nearest to its length.
+        const nearest = (x) => videos.every((o) => o.kind === 'file' || !o.duration || Math.abs(x.duration - v.duration) <= Math.abs(x.duration - o.duration) + 0.05);
+        const fits = streams.filter((x) => (v.kind === 'unsupported' ? x.src : sameLength(x.duration, v.duration) && nearest(x)));
         m = fits.sort(better)[0];
       }
       // A plain file's length is known once its element has read it.
