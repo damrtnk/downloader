@@ -2,7 +2,7 @@
 
 ## Now
 
-- Released: v0.1.4 (2026-12-30), for Linux, Windows and macOS. Milestones 0, 1 and 2 are done: `docs/archive/`.
+- Released: v0.1.5 (2027-01-01), for Linux, Windows and macOS. Milestones 0, 1 and 2 are done: `docs/archive/`.
 - Next: milestone 3 below, still a draft; `/build plan` turns it into the plan.
 - Open from before: why tasks took so long (asked 2026-12-07).
 
